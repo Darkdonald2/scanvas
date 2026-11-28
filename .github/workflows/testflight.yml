@@ -95,6 +95,17 @@ jobs:
             CODE_SIGN_STYLE=Automatic CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
             2>&1 | tee "$RUNNER_TEMP/build.log" | grep -E "error:|warning: .*(sign|profile|certificate)|ARCHIVE (SUCCEEDED|FAILED)" || true
           grep -q "ARCHIVE SUCCEEDED" "$RUNNER_TEMP/build.log"
+      # Printed so an install problem can be traced to the build without guessing.
+      - name: Describe the signed app
+        if: steps.setup.outputs.sign == 'yes'
+        run: |
+          APP="$RUNNER_TEMP/Scanvas.xcarchive/Products/Applications/Scanvas.app"
+          echo "--- Info.plist"; plutil -p "$APP/Info.plist" | grep -vE "CFBundleIdentifier|TeamIdentifier" || true
+          echo "--- binary"; lipo -info "$APP/Scanvas" || true; du -sh "$APP" || true
+          echo "--- contents"; ls -la "$APP" | head -60; ls "$APP/Frameworks" 2>/dev/null || echo "(no Frameworks)"
+          echo "--- signature"; codesign -dvv "$APP" 2>&1 | grep -vE "Identifier|TeamIdentifier|Authority=Apple Development:|Authority=iPhone" || true
+          echo "--- entitlements"; codesign -d --entitlements - "$APP" 2>/dev/null | grep -vE "application-identifier|team-identifier|[A-Z0-9]{10}\\." || true
+          echo "--- verify"; codesign --verify --deep --strict "$APP" 2>&1 || true
       - name: Upload to TestFlight
         if: steps.setup.outputs.sign == 'yes'
         run: |
