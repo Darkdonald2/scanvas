@@ -187,6 +187,10 @@ to `main` trigger the builds. Studio-only changes don't rebuild the ipa.
 
 ## 8. Recent fixes (newest first)
 
+- **Execution plan and TestFlight** (30 November 2026). `PLAN.md` holds the work packages for the iPhone app
+  (Studio excluded), with rules, order and checkpoints; execute from there. TestFlight uploads work since
+  28 November (`.github/workflows/testflight.yml`; `BUNDLE_ID` is read from Variables or Secrets). Changes to
+  `.md` files alone no longer trigger an app build.
 - **360 dots follow the phone; spot guide; numbered releases** (19 November 2026). The capture dots were
   fixed in the room 1.5 m from the starting point, but a photo was taken when the camera *direction* matched,
   so once the phone drifted 10–20 cm the dot on screen and the direction disagreed by several degrees and the
