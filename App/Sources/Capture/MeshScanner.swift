@@ -175,6 +175,9 @@ final class MeshScanner: NSObject, ObservableObject, ARSessionDelegate {
     private var exposureWaitTook: TimeInterval = 0
     private var exposureOutcome = "not reached"
     private var lastExposureCheck: TimeInterval = 0
+    /// When the exposure wait ended. The exposure lock is applied then, not before, so it never freezes the
+    /// camera half way through measuring the light.
+    private var exposureReadyAt: TimeInterval?
     /// Keyframe hold: when the current hold began, whether its safety net has fired, and whether keyframes
     /// were allowed on the previous frame.
     private var keyWaitSince: TimeInterval?
@@ -275,6 +278,7 @@ final class MeshScanner: NSObject, ObservableObject, ARSessionDelegate {
         exposureWaitTook = 0
         exposureOutcome = "not reached"
         lastExposureCheck = 0
+        exposureReadyAt = nil
         keyWaitSince = nil
         keyForced = false
         keysWereAllowed = false
@@ -295,8 +299,8 @@ final class MeshScanner: NSObject, ObservableObject, ARSessionDelegate {
         return exposureOK && meshOK
     }
 
-    /// The exposure wait starts when the tracking hold is first met (that is also when the exposure lock is
-    /// requested). It ends when the camera reports it is adjusting neither exposure nor white balance, or after
+    /// The exposure wait starts when the tracking hold is first met. The exposure lock is requested when the
+    /// wait ends, so the camera finishes measuring the light first. It ends when the camera reports it is adjusting neither exposure nor white balance, or after
     /// `exposureCap` seconds. It happens once per scan: after an interruption the lock (or the settled camera)
     /// is still in place, so only the tracking hold applies again.
     private func exposureSettled(_ now: TimeInterval) -> Bool {
@@ -325,6 +329,7 @@ final class MeshScanner: NSObject, ObservableObject, ARSessionDelegate {
         exposureDone = true
         exposureWaitTook = waited
         exposureOutcome = outcome
+        exposureReadyAt = (exposureWaitStart ?? 0) + waited
     }
 
     /// Whether on-phone keyframes may be recorded on this frame. Same shape as raw capture's rule: wait for the
@@ -539,15 +544,18 @@ final class MeshScanner: NSObject, ObservableObject, ARSessionDelegate {
         let steady = normalSince.map { now - $0 } ?? 0
         let normal = normalSince != nil
         let hold = CaptureStartLimits.trackingHold
-        if lockExposure && !exposureLocked && isScanning && steady > hold { setExposureLock(true) }
         if isScanning && firstFrameTime == nil { firstFrameTime = now }
         // Plan A2: tracking held, mesh started, exposure settled (or its 2 s cap reached).
         let startReady = isScanning && startConditionsMet(now, steady: steady)
+        // Lock exposure only once the camera has stopped adjusting (or the cap passed), never mid-measurement.
+        if lockExposure && !exposureLocked && isScanning && exposureDone { setExposureLock(true) }
+        let sinceExposure: TimeInterval = exposureReadyAt.map { now - $0 } ?? 0
         // Raw photos start half a second after the exposure lock, so every one has the same brightness,
         // and also wait for the mesh and exposure conditions above (never earlier than before A2).
         if isScanning, let raw {
             let rawSteady = steady > hold + CaptureStartLimits.rawAfterLock
-            var record = rawSteady && startReady
+            let lockSettled = sinceExposure > CaptureStartLimits.rawAfterLock
+            var record = rawSteady && startReady && lockSettled
             if record {
                 rawForced = false
                 rawWaitSince = nil

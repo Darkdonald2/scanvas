@@ -187,6 +187,10 @@ to `main` trigger the builds. Studio-only changes don't rebuild the ipa.
 
 ## 8. Recent fixes (newest first)
 
+- **Exposure lock waits for the camera** (3 December 2026, review change to A2). The lock used to be applied as
+  soon as tracking had been steady 1.5 s, which could freeze exposure half way through an adjustment. It is now
+  applied when the A2 exposure wait ends (camera no longer adjusting, or the 2 s cap), and raw photos start
+  0.5 s after that. Not run on a phone.
 - **Keep the first seconds, plan A2** (3 December 2026). On a real scan about the first 40 of 507 phone
   photos were dropped by camera alignment because keyframes started as soon as tracking was `.normal`.
   `Capture/MeshScanner.swift`: new `CaptureStartLimits` enum at the top (tracking hold 1.5 s, at least 300 mesh
