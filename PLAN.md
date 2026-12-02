@@ -74,7 +74,7 @@ Files: `Capture/MeshScanner.swift`, `Capture/MeshScanView.swift`, `Capture/RawRe
 - One banner at a time, priority: tracking lost > too fast > distance. Reuse the style of `PanoGuide`.
 - Done when: compiles; thresholds are constants at the top of the file; setting "Capture warnings" exists.
 
-### A2. Keep the first seconds
+### A2. Keep the first seconds (done, PR #13)
 - Problem: about the first 40 keyframes of a scan are dropped by alignment because tracking is still settling.
 - Do not record keyframes or raw frames until tracking has been `.normal` for 1.5 s continuously **and** the
   mesh has at least a few hundred vertices. Show "Getting ready: move the phone slowly" (the raw capture

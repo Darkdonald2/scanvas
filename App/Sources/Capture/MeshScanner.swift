@@ -30,6 +30,26 @@ enum CaptureWarningLimits {
     static let minDepthSamples = 12
 }
 
+/// When recording may start (plan A2, "Keep the first seconds"). Photos taken while ARKit is still settling
+/// are in the wrong place and are later dropped by alignment, so on-phone keyframes (and raw frames) wait until
+/// tracking has been normal for a moment, the mesh has started and the camera has stopped adjusting exposure.
+enum CaptureStartLimits {
+    /// Tracking must have been `.normal` this long without a break (seconds), at the start and after every interruption.
+    static let trackingHold: TimeInterval = 1.5
+    /// The live mesh must have at least this many vertices (counted in the half-second stats pass).
+    static let minVertices = 300
+    /// After the tracking hold, wait at most this long (seconds) for exposure and white balance to stop adjusting,
+    /// so a flickering light can never block the scan.
+    static let exposureCap: TimeInterval = 2.0
+    /// The camera's exposure state is read at most this often (seconds), not every frame.
+    static let exposureCheckInterval: TimeInterval = 0.25
+    /// Safety net: if the hold has not been met this long (seconds) after it began, record anyway whenever
+    /// tracking is normal, so the user is never stuck. Raw capture uses the same value.
+    static let safetyNet: TimeInterval = 6.0
+    /// Raw photos start this long after the exposure lock is requested (i.e. after the tracking hold).
+    static let rawAfterLock: TimeInterval = 0.5
+}
+
 /// One capture warning, shown as a single banner on the Space scan screen.
 enum CaptureWarning: Equatable {
     case tooFast, tooFar, tooClose
@@ -89,7 +109,8 @@ final class MeshScanner: NSObject, ObservableObject, ARSessionDelegate {
     /// Raw capture for computer processing (nil when off).
     var raw: RawRecorder?
     @Published var rawFrames = 0
-    /// What raw capture is doing, for the scan screens to show.
+    /// What raw capture is doing, for the scan screens to show. Without raw capture (photo textures on) it
+    /// shows the on-phone keyframe photos instead, so one badge covers both (plan A2).
     enum RawState { case off, gettingReady, recording, paused }
     @Published var rawState: RawState = .off
     private var rawStateNow: RawState = .off
@@ -144,6 +165,32 @@ final class MeshScanner: NSObject, ObservableObject, ARSessionDelegate {
     private var lastDepthCheck: TimeInterval = 0
     /// Keyframe photos not saved because "Move more slowly" was showing (they would be blurred).
     private(set) var photosSkippedTooFast = 0
+    // Start hold (plan A2). All of this is read and written on the ARSession delegate queue, which is the main
+    // queue here (no `delegateQueue` is set); SpaceProcessing reads `startHoldSummary` after `stop()`.
+    /// Mesh vertices, counted in the half-second stats pass.
+    private var meshVertexCount = 0
+    /// Exposure wait: when it began (tracking hold met), whether it is over, how long it took and why it ended.
+    private var exposureWaitStart: TimeInterval?
+    private var exposureDone = false
+    private var exposureWaitTook: TimeInterval = 0
+    private var exposureOutcome = "not reached"
+    private var lastExposureCheck: TimeInterval = 0
+    /// When the exposure wait ended. The exposure lock is applied then, not before, so it never freezes the
+    /// camera half way through measuring the light.
+    private var exposureReadyAt: TimeInterval?
+    /// Keyframe hold: when the current hold began, whether its safety net has fired, and whether keyframes
+    /// were allowed on the previous frame.
+    private var keyWaitSince: TimeInterval?
+    private var keyForced = false
+    private var keysWereAllowed = false
+    private var keyframesStarted = false
+    private var firstFrameTime: TimeInterval?
+    private var keyframesStartedAfter: TimeInterval?
+    /// Camera frames with normal tracking that would have been keyframe candidates but were held back.
+    private var heldAtStart = 0
+    private var heldAfterInterruptions = 0
+    private var interruptions = 0
+    private var safetyNetUsed = false
     private let ciContext = CIContext(options: [.cacheIntermediates: false])
     private let photoQueue = DispatchQueue(label: "scanvas.photos", qos: .utility)
     private let pendingPhotos = DispatchSemaphore(value: 3)
@@ -195,6 +242,7 @@ final class MeshScanner: NSObject, ObservableObject, ARSessionDelegate {
         captureWarning = nil
         lastDepthCheck = 0
         photosSkippedTooFast = 0
+        resetStartHold()
         startTime = Date()
         isScanning = true
     }
@@ -219,6 +267,132 @@ final class MeshScanner: NSObject, ObservableObject, ARSessionDelegate {
             device.unlockForConfiguration()
             exposureLocked = on
         } catch {}
+    }
+
+    // MARK: Start hold (plan A2)
+
+    private func resetStartHold() {
+        meshVertexCount = 0
+        exposureWaitStart = nil
+        exposureDone = false
+        exposureWaitTook = 0
+        exposureOutcome = "not reached"
+        lastExposureCheck = 0
+        exposureReadyAt = nil
+        keyWaitSince = nil
+        keyForced = false
+        keysWereAllowed = false
+        keyframesStarted = false
+        firstFrameTime = nil
+        keyframesStartedAfter = nil
+        heldAtStart = 0
+        heldAfterInterruptions = 0
+        interruptions = 0
+        safetyNetUsed = false
+    }
+
+    /// Tracking has been normal for the hold, the mesh has started and exposure has settled (or its cap passed).
+    private func startConditionsMet(_ now: TimeInterval, steady: TimeInterval) -> Bool {
+        guard steady > CaptureStartLimits.trackingHold else { return false }
+        let exposureOK = exposureSettled(now)
+        let meshOK = meshVertexCount >= CaptureStartLimits.minVertices
+        return exposureOK && meshOK
+    }
+
+    /// The exposure wait starts when the tracking hold is first met. The exposure lock is requested when the
+    /// wait ends, so the camera finishes measuring the light first. It ends when the camera reports it is adjusting neither exposure nor white balance, or after
+    /// `exposureCap` seconds. It happens once per scan: after an interruption the lock (or the settled camera)
+    /// is still in place, so only the tracking hold applies again.
+    private func exposureSettled(_ now: TimeInterval) -> Bool {
+        if exposureDone { return true }
+        if exposureWaitStart == nil { exposureWaitStart = now }
+        let started = exposureWaitStart ?? now
+        let waited = now - started
+        if waited >= CaptureStartLimits.exposureCap {
+            endExposureWait(waited, "gave up at the \(Int(CaptureStartLimits.exposureCap)) s cap")
+            return true
+        }
+        // The device's state is read only a few times a second.
+        guard now - lastExposureCheck >= CaptureStartLimits.exposureCheckInterval else { return false }
+        lastExposureCheck = now
+        guard let device = ARWorldTrackingConfiguration.configurableCaptureDeviceForPrimaryCamera else {
+            endExposureWait(waited, "camera state not readable")
+            return true
+        }
+        let adjusting = device.isAdjustingExposure || device.isAdjustingWhiteBalance
+        if adjusting { return false }
+        endExposureWait(waited, "settled")
+        return true
+    }
+
+    private func endExposureWait(_ waited: TimeInterval, _ outcome: String) {
+        exposureDone = true
+        exposureWaitTook = waited
+        exposureOutcome = outcome
+        exposureReadyAt = (exposureWaitStart ?? 0) + waited
+    }
+
+    /// Whether on-phone keyframes may be recorded on this frame. Same shape as raw capture's rule: wait for the
+    /// hold, but if it has not been met within `safetyNet` seconds of the hold starting, record whenever
+    /// tracking is normal until it is met.
+    private func keyframeGate(_ now: TimeInterval, ready: Bool, normal: Bool) -> Bool {
+        var allowed = ready
+        if ready {
+            keyForced = false
+            keyWaitSince = nil
+        } else {
+            if keyWaitSince == nil { keyWaitSince = now }
+            let waited = now - (keyWaitSince ?? now)
+            if waited > CaptureStartLimits.safetyNet && !keyForced {
+                keyForced = true
+                safetyNetUsed = true
+            }
+            allowed = keyForced && normal
+        }
+        noteHold(now, allowed: allowed, normal: normal)
+        return allowed
+    }
+
+    /// Counts what the hold kept back, for processing.txt.
+    private func noteHold(_ now: TimeInterval, allowed: Bool, normal: Bool) {
+        if allowed {
+            if !keyframesStarted {
+                keyframesStarted = true
+                let first = firstFrameTime ?? now
+                keyframesStartedAfter = now - first
+            }
+        } else if normal && captureColour {
+            // Only frames the keyframe path would have looked at before A2 (tracking normal, photos on).
+            if keyframesStarted {
+                heldAfterInterruptions += 1
+            } else {
+                heldAtStart += 1
+            }
+        }
+        if keysWereAllowed && !allowed { interruptions += 1 }
+        keysWereAllowed = allowed
+    }
+
+    /// The badge's state, published only when it changes.
+    private func publishStartState(_ state: RawState) {
+        guard state != rawStateNow else { return }
+        rawStateNow = state
+        DispatchQueue.main.async { self.rawState = state }
+    }
+
+    /// One line for processing.txt: what the start hold kept back and how long the exposure wait took.
+    var startHoldSummary: String {
+        var s = "start hold: \(heldAtStart) camera frames held back at the start"
+        if let after = keyframesStartedAfter {
+            s += " (keyframes began \(String(format: "%.1f", after)) s after the first frame)"
+        } else {
+            s += " (keyframes never began)"
+        }
+        s += ", \(heldAfterInterruptions) held back after \(interruptions) interruptions"
+        let wait = String(format: "%.2f", exposureWaitTook)
+        s += "; exposure wait \(wait) s (\(exposureOutcome), lock \(lockExposure ? "on" : "off"))"
+        s += "; safety net used \(safetyNetUsed ? "yes" : "no")"
+        return s
     }
 
     // MARK: ARSessionDelegate
@@ -368,10 +542,20 @@ final class MeshScanner: NSObject, ObservableObject, ARSessionDelegate {
             normalSince = nil
         }
         let steady = normalSince.map { now - $0 } ?? 0
-        if lockExposure && !exposureLocked && isScanning && steady > 1.5 { setExposureLock(true) }
-        // Raw photos start half a second after the exposure lock, so every one has the same brightness.
+        let normal = normalSince != nil
+        let hold = CaptureStartLimits.trackingHold
+        if isScanning && firstFrameTime == nil { firstFrameTime = now }
+        // Plan A2: tracking held, mesh started, exposure settled (or its 2 s cap reached).
+        let startReady = isScanning && startConditionsMet(now, steady: steady)
+        // Lock exposure only once the camera has stopped adjusting (or the cap passed), never mid-measurement.
+        if lockExposure && !exposureLocked && isScanning && exposureDone { setExposureLock(true) }
+        let sinceExposure: TimeInterval = exposureReadyAt.map { now - $0 } ?? 0
+        // Raw photos start half a second after the exposure lock, so every one has the same brightness,
+        // and also wait for the mesh and exposure conditions above (never earlier than before A2).
         if isScanning, let raw {
-            var record = steady > 2.0
+            let rawSteady = steady > hold + CaptureStartLimits.rawAfterLock
+            let lockSettled = sinceExposure > CaptureStartLimits.rawAfterLock
+            var record = rawSteady && startReady && lockSettled
             if record {
                 rawForced = false
                 rawWaitSince = nil
@@ -379,7 +563,7 @@ final class MeshScanner: NSObject, ObservableObject, ARSessionDelegate {
                 // Safety net: never keep the user waiting. If tracking hasn't settled within 6 seconds (it can
                 // flicker in dim or plain rooms), record anyway whenever tracking is normal, until it does settle.
                 if rawWaitSince == nil { rawWaitSince = now }
-                if now - (rawWaitSince ?? now) > 6 { rawForced = true }
+                if now - (rawWaitSince ?? now) > CaptureStartLimits.safetyNet { rawForced = true }
                 record = rawForced && normalSince != nil
             }
             if record {
@@ -389,16 +573,22 @@ final class MeshScanner: NSObject, ObservableObject, ARSessionDelegate {
                              poseAnchors: { nearbyPoseAnchors(frame.camera.transform) })
             }
             let state: RawState = record ? .recording : (raw.frameCount == 0 ? .gettingReady : .paused)
-            if state != rawStateNow {
-                rawStateNow = state
-                DispatchQueue.main.async { self.rawState = state }
-            }
+            publishStartState(state)
+        }
+        // On-phone keyframes: the same hold, with their own 6 s safety net.
+        let keysAllowed = isScanning && keyframeGate(now, ready: startReady, normal: normal)
+        if isScanning && raw == nil && captureColour {
+            // Without raw capture the same badge shows the keyframe photos' state.
+            let waiting: RawState = keyframesStarted ? .paused : .gettingReady
+            publishStartState(keysAllowed ? .recording : waiting)
         }
         if now - lastStatsTime > 0.5 {
             lastStatsTime = now
             anchorLock.lock()
             let tris = meshAnchors.values.reduce(0) { $0 + $1.geometry.faces.count }
+            let verts = meshAnchors.values.reduce(0) { $0 + $1.geometry.vertices.count }
             anchorLock.unlock()
+            meshVertexCount = verts
             let message = Self.message(for: frame.camera.trackingState)
             let kf = keyframes.count
             let rf = raw?.frameCount ?? 0, rb = raw?.bytes ?? 0
@@ -412,6 +602,8 @@ final class MeshScanner: NSObject, ObservableObject, ARSessionDelegate {
             }
         }
         guard isScanning, captureColour, case .normal = frame.camera.trackingState else { return }
+        // Plan A2: nothing is recorded while the start hold (or the hold after an interruption) is on.
+        guard keysAllowed else { return }
         let t = frame.camera.transform
         if let last = lastKeyTransform {
             let moved = simd_distance(SIMD3(t.columns.3.x, t.columns.3.y, t.columns.3.z),

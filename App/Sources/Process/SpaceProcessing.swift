@@ -48,6 +48,7 @@ enum SpaceProcessing {
         if colour {
             var frames = scanner.photoKeyframes()
             log.append("photo keyframes: \(frames.count), memory \(ProcessingMonitor.footprintMB()) MB")
+            log.append(scanner.startHoldSummary)
             if scanner.captureWarnings {
                 log.append("capture warnings: \(scanner.photosSkippedTooFast) photos skipped while moving too fast")
             }
