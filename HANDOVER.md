@@ -187,6 +187,27 @@ to `main` trigger the builds. Studio-only changes don't rebuild the ipa.
 
 ## 8. Recent fixes (newest first)
 
+- **Keep the first seconds, plan A2** (3 December 2026). On a real scan about the first 40 of 507 phone
+  photos were dropped by camera alignment because keyframes started as soon as tracking was `.normal`.
+  `Capture/MeshScanner.swift`: new `CaptureStartLimits` enum at the top (tracking hold 1.5 s, at least 300 mesh
+  vertices, exposure cap 2 s, exposure read every 0.25 s, safety net 6 s, raw 0.5 s after the lock). On-phone
+  keyframes (and their photos) now wait until tracking has been normal for 1.5 s without a break, the mesh has
+  at least 300 vertices (counted in the existing half-second stats pass) and exposure has settled: from the
+  moment the tracking hold is met (which is also when the exposure lock is requested),
+  `configurableCaptureDeviceForPrimaryCamera`'s `isAdjustingExposure` and `isAdjustingWhiteBalance` are read 4 times a second until
+  both are false, or 2 s have passed. The exposure wait happens once per scan; after a tracking interruption only
+  the 1.5 s tracking hold applies again. Safety net as for raw: if the hold is not met within 6 s of it starting,
+  keyframes are recorded whenever tracking is normal until it is met (`keyframeGate`). Raw capture keeps its rule
+  (2.0 s of steady tracking, i.e. 0.5 s after the lock, and its own 6 s safety net) and additionally waits for the
+  mesh and exposure conditions, so it never starts earlier than before. `RawStatusBadge` (`MeshScanView.swift`)
+  now covers both modes: with raw off and photo textures on it shows "Getting ready: move the phone slowly",
+  then "Recording photos", and "Photos paused" after an interruption, from the same `rawState` (the raw text is
+  now "Getting ready: move the phone slowly" too, and "Recording raw photos" as before). Pipes use the same
+  `MeshScanner` and `RawStatusBadge`, so the hold and the badge apply there too; pipe tracing and its photos
+  (`PipeTracer`) are not held. `Process/SpaceProcessing.swift`: `processing.txt` gets a "start hold" line
+  (camera frames held back at the start and after interruptions, when keyframes began, exposure wait time and
+  how it ended, whether the safety net fired). No new setting. Compiles in CI; not yet run on a phone.
+
 - **Capture warnings, plan A1** (3 December 2026). Space scans now show one warning banner at a time:
   tracking problems first (ARKit's `trackingMessage`), then "Move more slowly", then "Move closer" / "Too close".
   `Capture/MeshScanner.swift`: limits are in `CaptureWarningLimits` at the top of the file (45°/s turning or
@@ -321,6 +342,10 @@ to `main` trigger the builds. Studio-only changes don't rebuild the ipa.
 
 ## 9. Known issues and next steps
 
+- Plan A2 checkpoint: scan one room with photo textures on and check ⋯ › Processing details. "start hold"
+  should show a second or two held back at the start, and the camera refinement line should drop close to zero
+  photos (it was about 40 of 507 before). If the badge stays yellow for long in plain or dim rooms, look at the
+  exposure part of that line and at `CaptureStartLimits.minVertices`.
 - Confirm on a real phone: "Get processed model" over Wi-Fi, and importing a 600k-triangle, 8192² model (about
   80 MB). Watch memory in the 3D viewer.
 - People who move during a scan still end up as rough shapes in the mesh. Their colour no longer leaks onto

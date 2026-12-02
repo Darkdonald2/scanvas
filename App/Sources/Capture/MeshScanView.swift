@@ -200,9 +200,16 @@ struct CaptureWarningBanner: View {
     }
 }
 
-/// Tells the user what raw capture is doing: getting ready, recording, or paused.
+/// Tells the user what photo recording is doing: getting ready, recording, or paused. With raw capture on it
+/// follows the raw photos; otherwise the phone's own keyframe photos (Space and Pipes, when photo textures are on).
 struct RawStatusBadge: View {
     @ObservedObject var scanner: MeshScanner
+
+    private var photos: String { scanner.raw != nil ? "raw photos" : "photos" }
+    private var pausedText: String {
+        let what: String = scanner.raw != nil ? "Raw photos" : "Photos"
+        return what + " paused. Move slowly until tracking recovers."
+    }
 
     var body: some View {
         Group {
@@ -212,18 +219,18 @@ struct RawStatusBadge: View {
             case .gettingReady:
                 HStack(spacing: 8) {
                     ProgressView().tint(.black)
-                    Text("Getting ready. Hold the phone still for a moment.")
+                    Text("Getting ready: move the phone slowly")
                 }
                 .font(.callout.weight(.semibold)).foregroundStyle(.black)
                 .padding(.horizontal, 14).padding(.vertical, 8)
                 .background(.yellow.opacity(0.92), in: Capsule())
             case .recording:
-                Label("Recording raw photos", systemImage: "record.circle.fill")
+                Label("Recording \(photos)", systemImage: "record.circle.fill")
                     .font(.footnote.weight(.semibold)).foregroundStyle(.white)
                     .padding(.horizontal, 12).padding(.vertical, 6)
                     .background(.green.opacity(0.85), in: Capsule())
             case .paused:
-                Label("Raw photos paused. Move slowly until tracking recovers.", systemImage: "pause.circle.fill")
+                Label(pausedText, systemImage: "pause.circle.fill")
                     .font(.callout.weight(.semibold)).foregroundStyle(.black)
                     .padding(.horizontal, 14).padding(.vertical, 8)
                     .background(.orange.opacity(0.92), in: Capsule())
