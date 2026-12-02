@@ -80,6 +80,11 @@ Files: `Capture/MeshScanner.swift`, `Capture/MeshScanView.swift`, `Capture/RawRe
   mesh has at least a few hundred vertices. Show "Getting ready: move the phone slowly" (the raw capture
   already has `RawStatusBadge`; extend it, do not add a second indicator).
 - After a tracking interruption apply the same 1.5 s hold before resuming.
+- Exposure: also hold the first keyframe until the camera has stopped adjusting exposure. Read
+  `ARWorldTrackingConfiguration.configurableCaptureDeviceForPrimaryCamera?.isAdjustingExposure` (and
+  `isAdjustingWhiteBalance`); wait until both are false, but never longer than 2 s extra, so a flickering
+  light cannot block the scan. This is for colour consistency between photos; it is not why frames are dropped
+  (that test is depth against mesh). Log how long the exposure wait took.
 - Done when: compiles; `processing` log line reports how many frames were held back.
 - **Checkpoint**: owner scans one room; expected report "N photos dropped" near zero.
 
