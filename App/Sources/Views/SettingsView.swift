@@ -8,6 +8,7 @@ struct SettingsView: View {
     @AppStorage("captureColour") private var captureColour = true
     @AppStorage("smoothMesh") private var smoothMesh = true
     @AppStorage("lockExposure") private var lockExposure = true
+    @AppStorage("captureWarnings") private var captureWarnings = true
     @AppStorage("cleanMesh") private var cleanMesh = false
     @AppStorage("refineCameras") private var refineCameras = true
     @AppStorage("compactTextures") private var compactTextures = true
@@ -37,8 +38,9 @@ struct SettingsView: View {
                     Toggle("Photo textures", isOn: $captureColour)
                     Toggle("Smooth mesh", isOn: $smoothMesh)
                     Toggle("Lock exposure while scanning", isOn: $lockExposure)
+                    Toggle("Capture warnings", isOn: $captureWarnings)
                 } header: { Text("Space scans") } footer: {
-                    Text("Photo textures: takes photos while you scan and wraps the mesh in them afterwards. Smooth mesh: removes LiDAR bumps and noise. Lock exposure: keeps brightness and colour the same in every photo so walls don't look patchy; turn it off if you walk between very bright and very dark areas. Turn photo textures off for very long scans to save memory.")
+                    Text("Photo textures: takes photos while you scan and wraps the mesh in them afterwards. Smooth mesh: removes LiDAR bumps and noise. Lock exposure: keeps brightness and colour the same in every photo so walls don't look patchy; turn it off if you walk between very bright and very dark areas. Capture warnings: tells you to move more slowly, closer or further away, and skips photos taken while moving too fast. Turn photo textures off for very long scans to save memory.")
                 }
                 Section {
                     Toggle("Raw capture for computer", isOn: $rawCapture)

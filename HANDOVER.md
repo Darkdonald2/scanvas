@@ -187,6 +187,21 @@ to `main` trigger the builds. Studio-only changes don't rebuild the ipa.
 
 ## 8. Recent fixes (newest first)
 
+- **Capture warnings, plan A1** (3 December 2026). Space scans now show one warning banner at a time:
+  tracking problems first (ARKit's `trackingMessage`), then "Move more slowly", then "Move closer" / "Too close".
+  `Capture/MeshScanner.swift`: limits are in `CaptureWarningLimits` at the top of the file (45°/s turning or
+  0.8 m/s walking, cleared below 70 % of both; distance limits 4.0 m and 0.3 m, cleared 8 % back inside).
+  Speeds are the smoothed `angularSpeed`/`linearSpeed` that `trackSpeed` already computes (unchanged, raw capture
+  still uses them). Distance is the median of a 12 × 12 sample grid in the centre box of `sceneDepth` (box side
+  44.7 % of width and height, i.e. 20 % of the area), read 4 times a second (`centreDepth`). Published
+  `captureWarning` is set only when it changes. While "Move more slowly" shows, the keyframe's full-size photo
+  is not saved (`photosSkippedTooFast`); the small 256×192 keyframe is still kept for vertex colour and the
+  camera path. Raw capture (`RawRecorder`) is untouched: raw frames keep recording as before (in raw mode the
+  phone saves no keyframe photos anyway). `processing.txt` gets a line with the skipped count.
+  `Capture/MeshScanView.swift`: `CaptureWarningBanner` replaces the old "Slow down" and tracking capsules when
+  the setting is on; with it off the screen is exactly as before. `Views/SettingsView.swift`: "Capture
+  warnings" toggle under Space scans (`@AppStorage("captureWarnings")`, default on). Pipes use the same
+  `MeshScanner` but leave `captureWarnings` off, so they are unchanged. Compiles in CI; not yet run on a phone.
 - **Execution plan and TestFlight** (30 November 2026). `PLAN.md` holds the work packages for the iPhone app
   (Studio excluded), with rules, order and checkpoints; execute from there. TestFlight uploads work since
   28 November (`.github/workflows/testflight.yml`; `BUNDLE_ID` is read from Variables or Secrets). Changes to

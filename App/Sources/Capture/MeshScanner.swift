@@ -5,6 +5,52 @@ import AVFoundation
 import UIKit
 import simd
 
+/// Limits for the Space scan's capture warnings ("Move more slowly", "Move closer", "Too close").
+/// Settings › Capture warnings turns the banners and the photo skipping off.
+enum CaptureWarningLimits {
+    /// Turning faster than this (radians a second; 45°/s) shows "Move more slowly".
+    static let maxTurnSpeed: Float = 45 * Float.pi / 180
+    /// Walking faster than this (metres a second) shows "Move more slowly".
+    static let maxWalkSpeed: Float = 0.8
+    /// "Move more slowly" clears only once both speeds are below this share of their limits, so it doesn't flicker.
+    static let clearFraction: Float = 0.7
+    /// Median distance to what the centre of the view sees: beyond this, "Move closer".
+    static let maxDistance: Float = 4.0
+    /// Nearer than this, "Too close".
+    static let minDistance: Float = 0.3
+    /// A distance warning clears once the distance is this share back inside the limit (no flicker at the edge).
+    static let distanceClearMargin: Float = 0.08
+    /// The depth map is read at most this often (seconds), not every frame.
+    static let depthCheckInterval: TimeInterval = 0.25
+    /// Side of the centre box as a share of the frame's width and height: 0.447² ≈ 20 % of the frame's area.
+    static let centreBoxSide: Float = 0.447
+    /// The centre box is sampled on this many × this many points (sparse: 144 reads, not 49 152).
+    static let depthGrid = 12
+    /// Fewer valid depth samples than this: distance unknown, no distance warning.
+    static let minDepthSamples = 12
+}
+
+/// One capture warning, shown as a single banner on the Space scan screen.
+enum CaptureWarning: Equatable {
+    case tooFast, tooFar, tooClose
+
+    var message: String {
+        switch self {
+        case .tooFast: return "Move more slowly"
+        case .tooFar: return "Move closer"
+        case .tooClose: return "Too close"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .tooFast: return "tortoise.fill"
+        case .tooFar: return "figure.walk"
+        case .tooClose: return "hand.raised.fill"
+        }
+    }
+}
+
 /// A downscaled camera image plus depth, kept during a scan so the mesh can be coloured afterwards.
 struct Keyframe {
     static let width = 256, height = 192
@@ -88,6 +134,16 @@ final class MeshScanner: NSObject, ObservableObject, ARSessionDelegate {
     private var motionTime: TimeInterval = 0
     private var linearSpeed: Float = 0, angularSpeed: Float = 0
     private var fastSince: TimeInterval?, slowSince: TimeInterval?
+    /// Capture warnings (Settings › Capture warnings). Space scans set this; Pipes leave it off.
+    var captureWarnings = false
+    /// The capture warning to show (nil = none). Tracking messages come from `trackingMessage` and take priority.
+    @Published var captureWarning: CaptureWarning?
+    private var warningNow: CaptureWarning?
+    private var movingTooFast = false
+    private var distanceWarning: CaptureWarning?
+    private var lastDepthCheck: TimeInterval = 0
+    /// Keyframe photos not saved because "Move more slowly" was showing (they would be blurred).
+    private(set) var photosSkippedTooFast = 0
     private let ciContext = CIContext(options: [.cacheIntermediates: false])
     private let photoQueue = DispatchQueue(label: "scanvas.photos", qos: .utility)
     private let pendingPhotos = DispatchSemaphore(value: 3)
@@ -133,6 +189,12 @@ final class MeshScanner: NSObject, ObservableObject, ARSessionDelegate {
         rawForced = false
         rawStateNow = .off
         rawState = .off
+        movingTooFast = false
+        distanceWarning = nil
+        warningNow = nil
+        captureWarning = nil
+        lastDepthCheck = 0
+        photosSkippedTooFast = 0
         startTime = Date()
         isScanning = true
     }
@@ -201,6 +263,95 @@ final class MeshScanner: NSObject, ObservableObject, ARSessionDelegate {
         if warn != tooFast { DispatchQueue.main.async { self.tooFast = warn } }
     }
 
+    /// Capture warnings: "Move more slowly" from the smoothed speeds (with hysteresis), and the distance to
+    /// what the centre of the view sees, read from the depth map a few times a second.
+    private func updateWarnings(_ frame: ARFrame, _ now: TimeInterval) {
+        guard isScanning, captureWarnings else { return }
+        updateTooFast()
+        if now - lastDepthCheck >= CaptureWarningLimits.depthCheckInterval {
+            lastDepthCheck = now
+            updateDistance(frame)
+        }
+        let warning: CaptureWarning? = movingTooFast ? .tooFast : distanceWarning
+        if warning != warningNow {
+            warningNow = warning
+            DispatchQueue.main.async { self.captureWarning = warning }
+        }
+    }
+
+    private func updateTooFast() {
+        let turnLimit = CaptureWarningLimits.maxTurnSpeed
+        let walkLimit = CaptureWarningLimits.maxWalkSpeed
+        if movingTooFast {
+            let k = CaptureWarningLimits.clearFraction
+            let calmTurn = angularSpeed < turnLimit * k
+            let calmWalk = linearSpeed < walkLimit * k
+            if calmTurn && calmWalk { movingTooFast = false }
+        } else {
+            let turning = angularSpeed > turnLimit
+            let walking = linearSpeed > walkLimit
+            if turning || walking { movingTooFast = true }
+        }
+    }
+
+    private func updateDistance(_ frame: ARFrame) {
+        guard let d = Self.centreDepth(frame) else {
+            distanceWarning = nil
+            return
+        }
+        let far = CaptureWarningLimits.maxDistance
+        let near = CaptureWarningLimits.minDistance
+        let margin = CaptureWarningLimits.distanceClearMargin
+        if distanceWarning == .tooFar {
+            let clearBelow: Float = far * (1 - margin)
+            if d < clearBelow { distanceWarning = nil }
+        } else if distanceWarning == .tooClose {
+            let clearAbove: Float = near * (1 + margin)
+            if d > clearAbove { distanceWarning = nil }
+        }
+        if distanceWarning == nil {
+            if d > far {
+                distanceWarning = .tooFar
+            } else if d < near {
+                distanceWarning = .tooClose
+            }
+        }
+    }
+
+    /// Median LiDAR depth (metres) in the centre box of the frame, from a sparse grid of samples; nil if unknown.
+    static func centreDepth(_ frame: ARFrame) -> Float? {
+        guard let map = frame.sceneDepth?.depthMap ?? frame.smoothedSceneDepth?.depthMap else { return nil }
+        guard CVPixelBufferGetPixelFormatType(map) == kCVPixelFormatType_DepthFloat32 else { return nil }
+        CVPixelBufferLockBaseAddress(map, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(map, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(map) else { return nil }
+        let w = CVPixelBufferGetWidth(map)
+        let h = CVPixelBufferGetHeight(map)
+        let rowBytes = CVPixelBufferGetBytesPerRow(map)
+        let side = CaptureWarningLimits.centreBoxSide
+        let boxW = max(1, Int(Float(w) * side))
+        let boxH = max(1, Int(Float(h) * side))
+        let x0 = (w - boxW) / 2
+        let y0 = (h - boxH) / 2
+        let n = CaptureWarningLimits.depthGrid
+        var samples: [Float] = []
+        samples.reserveCapacity(n * n)
+        for j in 0..<n {
+            let dy = (j * boxH + boxH / 2) / n
+            let y = min(h - 1, y0 + dy)
+            let row = (base + y * rowBytes).assumingMemoryBound(to: Float32.self)
+            for i in 0..<n {
+                let dx = (i * boxW + boxW / 2) / n
+                let x = min(w - 1, x0 + dx)
+                let v: Float = row[x]
+                if v.isFinite && v > 0 { samples.append(v) }
+            }
+        }
+        guard samples.count >= CaptureWarningLimits.minDepthSamples else { return nil }
+        samples.sort()
+        return samples[samples.count / 2]
+    }
+
     /// Ask ARKit to find its old position after an interruption, so new mesh lines up with the old.
     func sessionShouldAttemptRelocalization(_ session: ARSession) -> Bool { true }
 
@@ -208,6 +359,7 @@ final class MeshScanner: NSObject, ObservableObject, ARSessionDelegate {
         let now = frame.timestamp
         frameHandler?(frame)
         trackSpeed(frame.camera.transform, now)
+        updateWarnings(frame, now)
         // How long tracking has been steady. Photos taken while ARKit is still finding its feet (the first second
         // or two, and just after it loses and regains its place) are in the wrong spot, so nothing is recorded then.
         if case .normal = frame.camera.trackingState {
@@ -275,9 +427,14 @@ final class MeshScanner: NSObject, ObservableObject, ARSessionDelegate {
         sharpnessMean = sharpnessMean == 0 ? kf.sharpness : sharpnessMean * 0.9 + kf.sharpness * 0.1
         lastKeyTransform = t
         lastKeyTime = now
+        // Capture warnings: while "Move more slowly" shows, the sharp photo would be smeared, so it is not saved.
+        // The small keyframe is still kept (vertex colour, camera path). Raw capture is not affected.
+        let skipPhoto = captureWarnings && movingTooFast
         do {
-            // Each waiting photo is an 11 MB image, so never let more than a few queue up behind the encoder.
-            if let dir = photoDirectory, pendingPhotos.wait(timeout: .now()) == .success {
+            if skipPhoto && photoDirectory != nil {
+                photosSkippedTooFast += 1
+            } else if let dir = photoDirectory, pendingPhotos.wait(timeout: .now()) == .success {
+                // Each waiting photo is an 11 MB image, so never let more than a few queue up behind the encoder.
                 if let cg = photo(from: frame) {
                     kf.photo = photoCount
                     let url = dir.appendingPathComponent(Keyframe.photoName(photoCount))
