@@ -65,7 +65,7 @@ the photo when in the circle, spot guide moves the right way, on-phone Space pro
 Files: `Capture/MeshScanner.swift`, `Capture/MeshScanView.swift`, `Capture/RawRecorder.swift`,
 `Process/SpaceProcessing.swift`, `Process/MeshCleaner.swift`.
 
-### A1. Motion and distance warnings
+### A1. Motion and distance warnings (done, PR #12)
 - In the scanner's frame callback compute angular speed (as `PanoramaCaptureModel` does from successive
   forward vectors) and linear speed from camera positions. Warn "Move more slowly" above about 45°/s or
   0.8 m/s, with hysteresis (clear below 70% of the threshold) so the banner does not flicker.

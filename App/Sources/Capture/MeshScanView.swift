@@ -16,6 +16,7 @@ struct MeshScanView: View {
     @AppStorage("captureColour") private var captureColour = true
     @AppStorage("smoothMesh") private var smoothMesh = true
     @AppStorage("lockExposure") private var lockExposure = true
+    @AppStorage("captureWarnings") private var captureWarnings = true
     @State private var saving = false
     @State private var status = ""
     @State private var errorMessage: String?
@@ -44,16 +45,20 @@ struct MeshScanView: View {
                     .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
                 }
                 RawStatusBadge(scanner: scanner)
-                if scanner.tooFast {
-                    Label("Slow down", systemImage: "tortoise.fill").font(.title3.bold())
-                        .padding(.horizontal, 18).padding(.vertical, 10)
-                        .background(.red.opacity(0.9), in: Capsule())
-                        .transition(.scale.combined(with: .opacity))
-                }
-                if let msg = scanner.trackingMessage {
-                    Text(msg).font(.callout.weight(.semibold))
-                        .padding(.horizontal, 14).padding(.vertical, 8)
-                        .background(.orange.opacity(0.85), in: Capsule())
+                if captureWarnings {
+                    CaptureWarningBanner(scanner: scanner)
+                } else {
+                    if scanner.tooFast {
+                        Label("Slow down", systemImage: "tortoise.fill").font(.title3.bold())
+                            .padding(.horizontal, 18).padding(.vertical, 10)
+                            .background(.red.opacity(0.9), in: Capsule())
+                            .transition(.scale.combined(with: .opacity))
+                    }
+                    if let msg = scanner.trackingMessage {
+                        Text(msg).font(.callout.weight(.semibold))
+                            .padding(.horizontal, 14).padding(.vertical, 8)
+                            .background(.orange.opacity(0.85), in: Capsule())
+                    }
                 }
                 Spacer()
                 if !saving {
@@ -82,6 +87,7 @@ struct MeshScanView: View {
         .onAppear {
             scanner.captureColour = captureColour
             scanner.lockExposure = lockExposure
+            scanner.captureWarnings = captureWarnings
             project.name = store.nextName(for: .space)
             if RawRecorder.enabled {
                 // Raw capture: the computer does the photo texturing, so the phone only colours its preview.
@@ -97,7 +103,10 @@ struct MeshScanView: View {
         .onDisappear { scanner.stop() }
         .animation(.easeInOut(duration: 0.2), value: scanner.tooFast)
         .onChange(of: scanner.tooFast) { _, fast in
-            if fast { UINotificationFeedbackGenerator().notificationOccurred(.warning) }
+            if fast && !captureWarnings { UINotificationFeedbackGenerator().notificationOccurred(.warning) }
+        }
+        .onChange(of: scanner.captureWarning) { _, warning in
+            if warning == .tooFast { UINotificationFeedbackGenerator().notificationOccurred(.warning) }
         }
         .alert("Could not save", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
             Button("OK", role: .cancel) {}
@@ -164,6 +173,32 @@ struct MeshScanView: View {
     }
 }
 
+/// Capture warnings on the Space scan screen: one banner at a time, tracking problems first, then
+/// "Move more slowly", then distance ("Move closer", "Too close"). Same capsule style as the 360 guide.
+struct CaptureWarningBanner: View {
+    @ObservedObject var scanner: MeshScanner
+
+    var body: some View {
+        Group {
+            if let msg = scanner.trackingMessage {
+                banner(msg, symbol: "exclamationmark.triangle.fill", colour: .orange)
+            } else if let warning = scanner.captureWarning {
+                banner(warning.message, symbol: warning.symbol, colour: warning == .tooFast ? .red : .orange)
+            }
+        }
+        .animation(.easeInOut(duration: 0.2), value: scanner.captureWarning)
+        .animation(.easeInOut(duration: 0.2), value: scanner.trackingMessage)
+    }
+
+    private func banner(_ text: String, symbol: String, colour: Color) -> some View {
+        Label(text, systemImage: symbol)
+            .font(.callout.weight(.semibold)).multilineTextAlignment(.center)
+            .foregroundStyle(.white)
+            .padding(.horizontal, 14).padding(.vertical, 8)
+            .background(colour.opacity(0.9), in: Capsule())
+            .transition(.opacity)
+    }
+}
 
 /// Tells the user what raw capture is doing: getting ready, recording, or paused.
 struct RawStatusBadge: View {
