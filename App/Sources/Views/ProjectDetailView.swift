@@ -41,8 +41,16 @@ struct ProjectDetailView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var resumePlan: ProcessingPlan = .nothing
     @State private var resumeState: ProcessingState?
+    /// Plan G3: the "View in AR" sheet.
+    @State private var showAR = false
+    /// Plan G1: views saved for the fly-through video (views.json), and its sheet.
+    @StateObject private var flyViews = FlyViewList()
+    @State private var poseToken = 0
+    @State private var showVideo = false
 
     private var units: UnitSystem { UnitSystem(rawValue: unitsRaw) ?? .metric }
+    /// Plan G1 "Add view": the viewer reports its camera pose when `poseToken` changes.
+    private var viewPoseRequest: ViewPoseRequest { ViewPoseRequest(token: poseToken, onPose: { flyViews.add($0) }) }
     private var current: ScanProject { store.projects.first { $0.id == project.id } ?? project }
 
     var body: some View {
@@ -58,6 +66,7 @@ struct ProjectDetailView: View {
                 } else if tab == .model, let scene {
                     SceneViewer(scene: scene, mode: project.kind == .object ? .outside : viewMode, floorY: floorY,
                                 measuring: measure.measuring, move: move, lift: lift, resetToken: resetToken,
+                                poseRequest: viewPoseRequest,
                                 onMeasure: { _ in }, heightMode: measure.heightMode, overlays: measure.overlays(units),
                                 focus: measure.focus, onEvent: { measure.handle($0) },
                                 planCeiling: project.kind == .room ? plan?.ceilingHeight : nil)
@@ -77,6 +86,10 @@ struct ProjectDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
+                Button { showAR = true } label: { Label("View in AR", systemImage: "arkit") }
+                    .disabled(loading || processingUnfinished)
+            }
+            ToolbarItem(placement: .topBarTrailing) {
                 Button { showExport = true } label: { Label("Export", systemImage: "square.and.arrow.up") }
                     .disabled(loading || processingUnfinished)
             }
@@ -86,6 +99,9 @@ struct ProjectDetailView: View {
                         Button {
                             processingInfo = (try? String(contentsOf: store.url("processing.txt", in: current), encoding: .utf8)) ?? ""
                         } label: { Label("Processing details", systemImage: "info.circle") }
+                    }
+                    if project.kind == .room || project.kind == .space {
+                        Button { showVideo = true } label: { Label("Fly-through video", systemImage: "film") }
                     }
                     if RawPackage.exists(for: current) {
                         Button { showRawTransfer = true } label: { Label("Send to computer", systemImage: "desktopcomputer") }
@@ -121,6 +137,8 @@ struct ProjectDetailView: View {
             // Back in front on this page: continue unfinished processing by itself (plan E2).
             if phase == .active { refreshPlan(); autoContinue() }
         }
+        .sheet(isPresented: $showAR) { ARViewSheet(project: current, folder: store.folder(for: project)) }
+        .modifier(FlyThroughHookup(project: current, folder: store.folder(for: project), views: flyViews, showVideo: $showVideo))
         .onChange(of: shading) { _, _ in rebuildScene() }
         .onChange(of: tab) { _, t in if t == .plan && project.kind == .space && section.isEmpty { recomputeSection() } }
     }
@@ -220,6 +238,12 @@ struct ProjectDetailView: View {
                         Image(systemName: "arrow.counterclockwise").padding(8).background(Color(white: 0.2), in: Circle())
                     }
                     .foregroundStyle(.white)
+                    // Plan G1: keep this camera view for the fly-through video.
+                    Button { poseToken += 1 } label: {
+                        Image(systemName: "video.badge.plus").padding(8).background(Color(white: 0.2), in: Circle())
+                    }
+                    .foregroundStyle(.white)
+                    .accessibilityLabel("Add view to the fly-through video")
                 }
                 Text(viewMode == .inside ? "Drag to look · left stick walks · right stick rises or sinks" : "Drag to orbit · walls nearest you turn see-through")
                     .font(.caption2).foregroundStyle(.secondary)

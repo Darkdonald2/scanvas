@@ -1176,6 +1176,8 @@ struct TourDetailView: View {
     @State private var showExport = false
     /// Plan B5: "Add stops" is open, starting from this stop (id).
     @State private var addFrom: AddRequest? = nil
+    /// Plan G1: the "Make video" sheet.
+    @State private var showVideo = false
 
     private struct AddRequest: Identifiable {
         var id = UUID()
@@ -1299,6 +1301,7 @@ struct TourDetailView: View {
                     if nav.hasPanoramas {
                         Button { requestAdd() } label: { Label("Add stops", systemImage: "plus.circle") }
                         Button { showExport = true } label: { Label("Share as web page", systemImage: "globe") }
+                        Button { showVideo = true } label: { Label("Make video", systemImage: "film") }
                     }
                     ProjectInfoMenuItem { showInfo = true }
                 } label: { Image(systemName: "ellipsis.circle") }
@@ -1306,6 +1309,7 @@ struct TourDetailView: View {
             }
         }
         .sheet(isPresented: $showInfo) { ProjectInfoSheet(projectID: project.id).environmentObject(store) }
+        .sheet(isPresented: $showVideo) { TourVideoSheet(project: current, folder: store.folder(for: project)) }
         // Opened once: coming back from a retake must not jump to the first stop.
         .task { if nav.openFolder == nil { nav.open(store.folder(for: project)) } }
         .onChange(of: useMotion) { _, on in nav.scene.setMotion(on) }
