@@ -10,6 +10,8 @@ final class PanoSceneController: NSObject, ObservableObject {
         var id: Int
         /// Where the other stop is, relative to this one (metres, ARKit axes).
         var offset: SIMD3<Float>
+        /// Plan B4: the other stop's floor minus this one's. Not 0: the arrow says UP or DOWN (stairs).
+        var floorChange: Int = 0
     }
 
     enum StickMode {
@@ -116,7 +118,8 @@ final class PanoSceneController: NSObject, ObservableObject {
             holder.position = SCNVector3(dir.x * near, -eyeHeight, dir.y * near)
             holder.eulerAngles.y = -h
             let plane = SCNPlane(width: 0.8, height: 0.8)
-            plane.firstMaterial = Self.overlayMaterial(Self.arrowImage)
+            let image: UIImage = m.floorChange > 0 ? Self.upArrowImage : (m.floorChange < 0 ? Self.downArrowImage : Self.arrowImage)
+            plane.firstMaterial = Self.overlayMaterial(image)
             let arrow = SCNNode(geometry: plane)
             arrow.eulerAngles.x = -.pi / 2
             arrow.name = "stop:\(m.id)"
@@ -329,6 +332,41 @@ final class PanoSceneController: NSObject, ObservableObject {
             c.strokePath()
         }
     }()
+
+    /// Plan B4: for a stop on another floor, the chevron a little further on with UP or DOWN under it (read from
+    /// where the viewer stands). The web viewer draws the same (App/Resources/TourViewer.html).
+    private static func stairsArrowImage(_ word: String) -> UIImage {
+        let size = CGSize(width: 256, height: 256)
+        return UIGraphicsImageRenderer(size: size).image { ctx in
+            let c = ctx.cgContext
+            let path = CGMutablePath()
+            path.move(to: CGPoint(x: 48, y: 140))
+            path.addLine(to: CGPoint(x: 128, y: 40))
+            path.addLine(to: CGPoint(x: 208, y: 140))
+            c.setLineCap(.round)
+            c.setLineJoin(.round)
+            c.addPath(path)
+            c.setStrokeColor(UIColor(white: 0, alpha: 0.55).cgColor)
+            c.setLineWidth(58)
+            c.strokePath()
+            c.addPath(path)
+            c.setStrokeColor(UIColor(white: 1, alpha: 0.95).cgColor)
+            c.setLineWidth(40)
+            c.strokePath()
+            let attributes: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 52, weight: .heavy),
+                .foregroundColor: UIColor(white: 1, alpha: 0.95),
+                .strokeColor: UIColor(white: 0, alpha: 0.6),
+                .strokeWidth: -5,
+            ]
+            let text = NSAttributedString(string: word, attributes: attributes)
+            let box = text.size()
+            text.draw(at: CGPoint(x: (size.width - box.width) / 2, y: 208 - box.height / 2))
+        }
+    }
+
+    private static let upArrowImage: UIImage = stairsArrowImage("UP")
+    private static let downArrowImage: UIImage = stairsArrowImage("DOWN")
 
     private static let discImage: UIImage = {
         let size = CGSize(width: 128, height: 128)

@@ -1,4 +1,5 @@
-// Checks App/Resources/TourViewer.html in Chromium (Playwright), from file:// and from a local web server.
+// Checks App/Resources/TourViewer.html in Chromium (Playwright), from file:// and from a local web server, and a
+// two-floor tour (plan B4: mini-map one floor at a time, floor buttons, stairs, UP / DOWN arrows).
 //   node Tests/TourViewer/run.js [screenshot folder]
 // It makes three synthetic panoramas with coloured direction blocks (N red at session heading 0, E green at 90°,
 // S blue at 180°, W yellow at -90°; each stop its own background colour), writes an export folder the way
@@ -29,6 +30,23 @@ const tour = {
     { id: 2, image: "stops/02.jpg", position: [4, 0.05, -4], rotation: ROT[2], links: [1] },
   ],
   paths: [[[0, 0], [0.2, -1], [0.1, -2], [0, -3], [0, -4]], [[0, -4], [1, -4.2], [2, -4.1], [3, -4], [4, -4]]],
+  pathFloors: [[0, 0], [0, 0]],
+};
+tour.stops.forEach((s) => { s.floor = 0; });
+
+// Two floors 3 m apart, the way TourWebExport writes them: stops 0, 1 downstairs, 2, 3 upstairs (ids 0, 1, 4, 5,
+// as after a deleted stop). Walked 0 → 1, up the stairs 1 → 2 (the leg joins the floors), then 2 → 3.
+const tour2 = {
+  name: "Two floors",
+  eyeHeight: 1.45,
+  stops: [
+    { id: 0, image: "stops/00.jpg", position: [0, 1.4, 0], rotation: 0, links: [1], floor: 0 },
+    { id: 1, image: "stops/01.jpg", position: [0, 1.4, -4], rotation: 0, links: [0, 2], floor: 0 },
+    { id: 4, image: "stops/04.jpg", position: [4, 4.4, -4], rotation: 0, links: [1, 3], floor: 1 },
+    { id: 5, image: "stops/05.jpg", position: [4, 4.4, 0], rotation: 0, links: [2], floor: 1 },
+  ],
+  paths: [[[0, 0], [0, -2], [0, -4]], [[0, -4], [2, -4.6], [4, -4]], [[4, -4], [4.2, -2], [4, 0]]],
+  pathFloors: [[0, 0], [0, 1], [1, 1]],
 };
 
 let failures = 0;
@@ -38,8 +56,8 @@ function check(ok, what, detail) {
 }
 
 // Draws one equirectangular test panorama in the browser and returns JPEG bytes.
-async function makePanorama(page, k) {
-  const url = await page.evaluate(({ k, MARKS, BACK }) => {
+async function makePanorama(page, k, label) {
+  const url = await page.evaluate(({ k, MARKS, BACK, label }) => {
     const w = 2048, h = 1024, c = document.createElement("canvas");
     c.width = w; c.height = h;
     const g = c.getContext("2d");
@@ -55,20 +73,21 @@ async function makePanorama(page, k) {
       g.fillText(name, x(d), y(9));
     }
     g.fillStyle = "#fff"; g.font = "bold 60px sans-serif"; g.textAlign = "center";
-    g.fillText("STOP " + (k + 1), x(-135), y(5));
+    g.fillText(label, x(-135), y(5));
     g.fillStyle = "#fff"; g.fillRect(0, y(0) - 2, w, 4);          // horizon
     return c.toDataURL("image/jpeg", 0.9);
-  }, { k, MARKS, BACK });
+  }, { k: k % 3, MARKS, BACK, label: label || "STOP " + (k + 1) });
   return Buffer.from(url.split(",")[1], "base64");
 }
 
 // The export folder, the same way Scanvas writes it (TourWebExport.swift): Foundation's JSONEncoder escapes "/"
 // as "\/", so "</script>" in a name cannot end the script.
-function writeExport(dir, images) {
+function writeExport(dir, images, data) {
+  data = data || tour;
   fs.rmSync(dir, { recursive: true, force: true });
   fs.mkdirSync(path.join(dir, "stops"), { recursive: true });
-  images.forEach((b, k) => fs.writeFileSync(path.join(dir, "stops", String(k).padStart(2, "0") + ".jpg"), b));
-  const json = JSON.stringify(tour).replace(/\//g, "\\/");
+  images.forEach((b, k) => fs.writeFileSync(path.join(dir, data.stops[k].image), b));
+  const json = JSON.stringify(data).replace(/\//g, "\\/");
   const html = fs.readFileSync(TEMPLATE, "utf8");
   if (html.split(MARKER).length !== 2) throw new Error("the template must contain the marker exactly once");
   fs.writeFileSync(path.join(dir, "index.html"), html.replace(MARKER, () => json));
@@ -210,6 +229,9 @@ async function scenario(browser, helper, url, label, shots) {
   // 5: the mini-map has 3 dots; clicking the first jumps to stop 1.
   check(await page.locator("#map .dot").count() === 3, "mini-map shows 3 dots");
   check(await page.locator("#map .path").count() === 2, "mini-map shows the 2 walked paths");
+  check(!(await page.isVisible("#floors")) && await page.locator("#map .faint, #map .faint-path, #map .stairs").count() === 0,
+    "one floor: no floor buttons, nothing faint, no stairs marks");
+  check(await page.locator(".stairs-label").count() === 0, "one floor: no UP / DOWN on the arrows");
   const fill = await page.getAttribute('#map .dot[data-i="2"]', "fill");
   check(fill === "#ffd60a", "the current stop is highlighted on the map", fill);
   await page.click('#map .dot[data-i="0"]');
@@ -242,6 +264,82 @@ async function scenario(browser, helper, url, label, shots) {
   return s.renderer;
 }
 
+// Plan B4: a tour on two floors.
+async function floorsScenario(browser, helper, url, shots) {
+  console.log(`\ntwo floors: ${url}`);
+  const page = await browser.newPage({ viewport: { width: W, height: H } });
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto(url);
+  await settle(page);
+  const dotIs = () => page.$$eval("#map .dot", (l) => l.map((d) => +d.getAttribute("data-i")).sort());
+  const faintIs = () => page.$$eval("#map .faint", (l) => l.map((d) => +d.getAttribute("data-i")).sort());
+  const onButton = () => page.$$eval("#floors button.on", (l) => l.map((b) => b.textContent));
+  const label = (to) => page.evaluate((to) => {
+    const t = document.querySelector(`.arrow[data-to="${to}"] .stairs-label`);
+    return t ? t.textContent : null;
+  }, to);
+
+  check(await page.isVisible("#floors") && await page.locator("#floors button").count() === 2, "two floors: buttons Floor 1 and Floor 2 show");
+  check(JSON.stringify(await onButton()) === '["Floor 1"]', "starting downstairs: Floor 1 is on", JSON.stringify(await onButton()));
+  check(JSON.stringify(await dotIs()) === "[0,1]" && JSON.stringify(await faintIs()) === "[2,3]",
+    "the map shows the downstairs stops; upstairs ones are faint", `${JSON.stringify(await dotIs())} / ${JSON.stringify(await faintIs())}`);
+  check(await page.locator("#map .path").count() === 2 && await page.locator("#map .faint-path").count() === 1,
+    "downstairs path and the stairs are drawn; the upstairs path is faint");
+  // The stairs mark sits at the stairs leg's upstairs end, where stop 3 is.
+  const markAt = async () => page.$$eval("#map .stairs", (l) => l.map((g) => g.getAttribute("transform")));
+  const dotAt = (i) => page.$eval(`#map [data-i="${i}"]`, (d) => `translate(${d.getAttribute("cx")},${d.getAttribute("cy")})`);
+  let marks = await markAt();
+  check(marks.length === 1 && marks[0] === await dotAt(2), "one stairs mark, at the far (upstairs) end of the stairs", JSON.stringify(marks));
+  check(await page.$eval("#map .dot[data-i='0']", (d) => d.getAttribute("fill")) === "#ffd60a", "stop 1 is the current one on the map");
+
+  // Stop 2: its arrow to stop 3 (upstairs) says UP, the one back to stop 1 says nothing.
+  await page.click('#map .dot[data-i="1"]');
+  await page.waitForFunction(() => window.tourViewer.cur === 1);
+  await settle(page);
+  check(await label(2) === "UP" && await label(0) === null, "at stop 2, the arrow to the upstairs stop says UP", `${await label(2)} / ${await label(0)}`);
+  await drag(page, 900, 180);                                   // turn right 90°: stop 3 lies to the right (+x)
+  const box = await arrowBox(page, 2);
+  check(!!box && box.y > H / 2 && box.y < H && Math.abs(box.x - W / 2) < 3, "the UP arrow is on the floor ahead after turning toward it", box ? `${box.x.toFixed(0)},${box.y.toFixed(0)}` : "hidden");
+  const wordVisible = await page.evaluate(() => {
+    const t = document.querySelector('.arrow[data-to="2"] .stairs-label');
+    if (!t) return false;
+    const r = t.getBoundingClientRect();
+    return r.width > 10 && r.height > 5 && r.x > 0 && r.x + r.width < innerWidth;
+  });
+  check(wordVisible, "the word UP is drawn on the arrow");
+  let png = await page.screenshot();
+  if (shots) fs.writeFileSync(path.join(shots, "floors-1-stop2-up-arrow.png"), png);
+
+  // Up the stairs: the map switches to Floor 2 on its own.
+  await page.click('.arrow[data-to="2"] .hit');
+  await page.waitForFunction(() => window.tourViewer.cur === 2);
+  await settle(page);
+  check(JSON.stringify(await onButton()) === '["Floor 2"]', "after walking up, Floor 2 is on", JSON.stringify(await onButton()));
+  check(JSON.stringify(await dotIs()) === "[2,3]" && JSON.stringify(await faintIs()) === "[0,1]", "the map now shows the upstairs stops",
+    `${JSON.stringify(await dotIs())} / ${JSON.stringify(await faintIs())}`);
+  marks = await markAt();
+  check(marks.length === 1 && marks[0] === await dotAt(1), "upstairs, the stairs mark is at the stairs' downstairs end (stop 2)", JSON.stringify(marks));
+  check(await label(1) === "DOWN" && await label(3) === null, "at stop 3, the arrow back down says DOWN", `${await label(1)} / ${await label(3)}`);
+  check(await page.$eval("#map path", (w) => w.getAttribute("d")) !== "", "the view wedge shows at the current stop");
+  png = await page.screenshot();
+  if (shots) fs.writeFileSync(path.join(shots, "floors-2-upstairs.png"), png);
+
+  // Look at Floor 1 while standing upstairs, then jump there from the map.
+  await page.click('#floors button[data-floor="0"]');
+  check(JSON.stringify(await dotIs()) === "[0,1]" && (await st(page)).cur === 2, "Floor 1 button shows downstairs without moving");
+  check(await page.$eval("#map path", (w) => w.getAttribute("d")) === "", "no view wedge while the current stop's floor is not shown");
+  png = await page.screenshot();
+  if (shots) fs.writeFileSync(path.join(shots, "floors-3-looking-at-floor1.png"), png);
+  await page.click('#map .dot[data-i="0"]');
+  await page.waitForFunction(() => window.tourViewer.cur === 0);
+  await settle(page);
+  check(JSON.stringify(await onButton()) === '["Floor 1"]' && (await st(page)).floor === 0, "map click jumps to stop 1, downstairs");
+  check(await page.locator("#map .faint").count() === 2, "faint stops are not clickable dots");
+  check(errors.length === 0, "no script errors", errors.join(" | "));
+  await page.close();
+}
+
 (async () => {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), "tourviewer-"));
   const dir = path.join(work, "Test tour");
@@ -254,6 +352,12 @@ async function scenario(browser, helper, url, label, shots) {
   console.log("export folder: " + dir);
 
   const fileRenderer = await scenario(browser, helper, "file://" + encodeURI(path.join(dir, "index.html")), "file", SHOTS);
+
+  const dir2 = path.join(work, "Two floors");
+  const images2 = [];
+  for (let k = 0; k < 4; k++) images2.push(await makePanorama(helper, k, (k < 2 ? "DOWN " : "UP ") + (k + 1)));
+  writeExport(dir2, images2, tour2);
+  await floorsScenario(browser, helper, "file://" + encodeURI(path.join(dir2, "index.html")), SHOTS);
   const port = 8700 + Math.floor(Math.random() * 200);
   const server = spawn("python3", ["-m", "http.server", String(port), "--bind", "127.0.0.1"], { cwd: work, stdio: "ignore" });
   try {

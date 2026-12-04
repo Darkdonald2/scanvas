@@ -263,6 +263,140 @@ do {
     check(close(TourGraph.wrap(3 * Float.pi), Float.pi) && abs(TourGraph.wrap(-7)) <= Float.pi, "angles wrap into -pi...pi")
 }
 
+// MARK: Floors (B4)
+
+print("Floors")
+do {
+    check(TourGraph.floors(heights: []).isEmpty, "no stops: no floors")
+    check(TourGraph.floors(heights: [1.4]) == [0], "one stop: floor 0")
+    // One storey: heights wander (phone held higher or lower, a step or two) but never jump 1.8 m.
+    let one: [Float] = [1.40, 1.55, 1.20, 1.62, 2.9, 1.45]
+    check(TourGraph.floors(heights: one) == [0, 0, 0, 0, 0, 0], "a single storey (gaps under 1.8 m) is all floor 0")
+    check(TourGraph.floorCount(TourGraph.floors(heights: one)) == 1, "single storey: one floor")
+    // Two storeys about 3 m apart, given out of order; floor 0 is the lowest.
+    let two: [Float] = [4.5, 1.4, 1.5, 4.4, 1.3, 4.6]
+    check(TourGraph.floors(heights: two) == [1, 0, 0, 1, 0, 1], "two storeys: lower is 0, upper is 1, in the given order")
+    check(TourGraph.floorCount(TourGraph.floors(heights: two)) == 2, "two storeys: two floors")
+    // A basement below the ground floor, and a top floor.
+    let three: [Float] = [1.4, -1.6, 4.5, 1.5, -1.5]
+    check(TourGraph.floors(heights: three) == [1, 0, 2, 1, 0], "basement 0, ground 1, upper 2")
+    check(TourGraph.floors(heights: [0, 1.8]) == [0, 0], "a gap of exactly 1.8 m does not start a floor")
+    check(TourGraph.floors(heights: [0, 1.81]) == [0, 1], "a gap just over 1.8 m does")
+    // A stop on a landing half way up joins the floors (documented limit).
+    check(TourGraph.floors(heights: [1.4, 3.0, 4.5]) == [0, 0, 0], "a stop on a landing half way keeps one floor")
+    // Floor of a height: nearest stop in height.
+    let f = TourGraph.floors(heights: two)
+    check(TourGraph.floor(ofHeight: 1.6, heights: two, floors: f) == 0, "phone at 1.6 m is on the lower floor")
+    check(TourGraph.floor(ofHeight: 3.2, heights: two, floors: f) == 1, "phone at 3.2 m (up the stairs) is on the upper floor")
+    check(TourGraph.floor(ofHeight: 2.0, heights: [], floors: []) == 0, "no stops: floor 0")
+    // How legs are drawn.
+    check(TourGraph.legLook(fromFloor: 0, toFloor: 0, shown: 0) == .plain, "leg on the shown floor: plain")
+    check(TourGraph.legLook(fromFloor: 1, toFloor: 1, shown: 0) == .otherFloor, "leg on another floor: not on this map")
+    check(TourGraph.legLook(fromFloor: 0, toFloor: 1, shown: 0) == .stairs(markAtEnd: true), "stairs up from here: mark at its far end")
+    check(TourGraph.legLook(fromFloor: 0, toFloor: 1, shown: 1) == .stairs(markAtEnd: false), "the same stairs from upstairs: mark at its start")
+}
+
+// MARK: Adding stops: session -> tour alignment (B5)
+
+print("Adding stops to a tour")
+do {
+    func close(_ a: Float, _ b: Float) -> Bool { abs(TourGraph.wrap(a - b)) < 1e-4 }
+    func near(_ a: SIMD3<Float>, _ b: SIMD3<Float>) -> Bool { simd_distance(a, b) < 1e-3 }
+    /// The heading at which the viewer shows a panorama direction (SceneKit turn by eulerAngles.y = rotation).
+    func viewerHeading(_ panoramaHeading: Float, rotation: Float) -> Float {
+        let d = SIMD3<Float>(sin(panoramaHeading), 0, -cos(panoramaHeading))
+        let turned: SIMD3<Float> = simd_quatf(angle: rotation, axis: SIMD3<Float>(0, 1, 0)).act(d)
+        return atan2(turned.x, -turned.z)
+    }
+    func heading(_ d: SIMD3<Float>) -> Float { atan2(d.x, -d.z) }
+
+    var seed: UInt64 = 4242
+    func rand(_ lo: Float, _ hi: Float) -> Float {
+        seed = seed &* 6364136223846793005 &+ 1442695040888963407
+        return lo + Float(seed >> 40) / Float(1 << 24) * (hi - lo)
+    }
+    var pointsOK = true, headingsOK = true, panoramaOK = true, anchorOK = true, roundTrip = true, phoneHeight = true
+    for _ in 0..<300 {
+        // The new session relates to the tour by an unknown turn g and offset u (written independently, with a
+        // quaternion): session = Rg * tour + u.
+        let g = rand(-Float.pi, Float.pi)
+        let u = SIMD3<Float>(rand(-20, 20), rand(-2, 2), rand(-20, 20))
+        let rg = simd_quatf(angle: g, axis: SIMD3<Float>(0, 1, 0))
+        func toSession(_ p: SIMD3<Float>) -> SIMD3<Float> { rg.act(p) + u }
+        // Existing stop K: where its phone was, and its rotation (its panorama middle is at tour heading -r).
+        let stopP = SIMD3<Float>(rand(-10, 10), rand(-1, 5), rand(-10, 10))
+        let r = rand(-Float.pi, Float.pi)
+        let middleDir = SIMD3<Float>(sin(-r), 0, -cos(-r))                 // tour direction of K's panorama middle
+        // The person stands on K with the phone where it was and faces the middle: the session sees this.
+        let phone = toSession(stopP)
+        let faced = heading(rg.act(middleDir))
+        let a = TourGraph.alignment(stopPosition: stopP, stopRotation: r, phonePosition: phone, faced: faced)
+        if !near(a.apply(phone), stopP) { phoneHeight = false }
+        // Any point captured in the session maps back to where it is in the tour.
+        let q = SIMD3<Float>(rand(-15, 15), rand(-3, 6), rand(-15, 15))
+        if !near(a.apply(toSession(q)), q) { pointsOK = false }
+        if !near(a.inverse().apply(q), toSession(q)) { roundTrip = false }
+        // Any direction's heading too.
+        let dirT = SIMD3<Float>(rand(-1, 1), 0, rand(-1, 1))
+        if simd_length(dirT) > 0.1 {
+            let hs = heading(rg.act(dirT))
+            if !close(a.tourHeading(sessionHeading: hs), heading(dirT)) { headingsOK = false }
+        }
+        // A stop taken in the session: its panorama's column at longitude L shows session heading L. Drawn with the
+        // rotation given, it must land at the tour heading of the same physical direction.
+        let rotation = a.tourRotation(sessionRotation: 0)
+        let longitude = rand(-Float.pi, Float.pi)
+        let sessionDir = SIMD3<Float>(sin(longitude), 0, -cos(longitude))
+        let tourDir: SIMD3<Float> = rg.inverse.act(sessionDir)
+        if !close(viewerHeading(longitude, rotation: rotation), heading(tourDir)) { panoramaOK = false }
+        // With an ARKit correction: the anchor turned by phi means session heading L is at corrected heading L - phi.
+        let phi = rand(-0.2, 0.2)
+        let corrected = a.tourRotation(sessionRotation: phi)
+        let correctedTour = heading(tourDir) - phi
+        if !close(viewerHeading(longitude, rotation: corrected), correctedTour) { anchorOK = false }
+    }
+    check(phoneHeight, "the phone at \"I'm here\" maps onto the stop's stored position, height included")
+    check(pointsOK, "300 rotated + moved sessions: session points map back to their tour coordinates")
+    check(roundTrip, "inverse() takes tour coordinates back to the session's")
+    check(headingsOK, "session headings map to tour headings")
+    check(panoramaOK, "a stop taken in the session gets a rotation that lines its panorama up with the tour")
+    check(anchorOK, "with ARKit's anchor turn phi the rotation still agrees (phi + yaw)")
+
+    // Identity: a session that already uses the tour's coordinates (relocalised) aligns to identity.
+    let p0 = SIMD3<Float>(2, 1.4, -3)
+    let r0: Float = 0.7
+    let same = TourGraph.alignment(stopPosition: p0, stopRotation: r0, phonePosition: p0, faced: -r0)
+    check(abs(same.yaw) < 1e-6 && simd_length(same.shift) < 1e-5, "standing on a stop in the tour's own coordinates gives identity")
+    let id = TourGraph.Alignment.identity
+    let x = SIMD3<Float>(1.25, -0.5, 7.75)
+    check(id.apply(x) == x, "identity leaves points exactly as they are")
+    check(id.tourRotation(sessionRotation: 0.3) == 0.3 && id.tourHeading(sessionHeading: -1.2) == -1.2, "identity leaves headings and rotations")
+    let b = TourGraph.Alignment(yaw: 1.1, shift: SIMD3<Float>(3, 0.2, -4))
+    check(near(b.then(id).apply(x), b.apply(x)) && near(id.then(b).apply(x), b.apply(x)), "composing with identity changes nothing")
+    let c = TourGraph.Alignment(yaw: -2.5, shift: SIMD3<Float>(-1, 0, 2))
+    check(near(b.then(c).apply(x), c.apply(b.apply(x))), "then() applies the first, then the second")
+    let loop = b.then(b.inverse())
+    check(abs(loop.yaw) < 1e-5 && simd_length(loop.shift) < 1e-4, "an alignment followed by its inverse is identity")
+}
+
+print("First new leg and new stop ids")
+do {
+    let stops = [p(0, 1.4, 0), p(4, 1.4, 0), p(4, 4.4, 0)]
+    // Starts on stop 0, walks past stop 1 (0.5 m off) and on.
+    let path = walk([p(0, 1.4, 0), p(4, 1.4, 0.5), p(8, 1.4, 0.5)])
+    let passed = TourGraph.lastStopPassed(path: path, stops: stops)
+    check(passed?.stop == 1, "the leg starts from the last existing stop walked past")
+    if let passed { check(simd_distance(path[passed.at], stops[1]) <= 1.0, "at the path point next to it") }
+    let fromStart = TourGraph.lastStopPassed(path: walk([p(0, 1.4, 0), p(0, 1.4, 6)]), stops: stops)
+    check(fromStart?.stop == 0 && (fromStart?.at ?? -1) >= 3 && (fromStart?.at ?? 99) <= 4,
+          "walked straight away from \"I'm here\": starts from that stop, about 1 m along")
+    check(TourGraph.lastStopPassed(path: walk([p(10, 1.4, 10), p(12, 1.4, 10)]), stops: stops) == nil, "a path that passes no stop: no leg")
+    check(TourGraph.lastStopPassed(path: [p(4, 1.4, 0.2)], stops: [p(4, 4.4, 0)]) == nil, "a stop on another floor above the path does not count")
+    check(TourGraph.nextStopID(ids: [0, 1, 2, 5], folderNames: ["00", "01", "02", "05", "06", "05-retake", ".DS_Store"]) == 7,
+          "next id follows the highest id or folder (a folder left on disk is never reused)")
+    check(TourGraph.nextStopID(ids: [], folderNames: []) == 0, "an empty tour starts at 0")
+}
+
 if failures > 0 {
     print("\(failures) check(s) failed")
     exit(1)

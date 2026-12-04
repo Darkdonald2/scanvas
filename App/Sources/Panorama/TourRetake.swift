@@ -240,38 +240,12 @@ struct TourRetakeView: View {
 
     /// The old panorama's middle, with a cross on its centre, and the note that the position is kept.
     private var referenceCard: some View {
-        HStack(alignment: .top, spacing: 12) {
-            ZStack {
-                if let reference {
-                    Image(uiImage: reference).resizable().scaledToFill()
-                } else {
-                    Color.black.opacity(0.4)
-                    if !referenceLoaded { ProgressView() } else { Image(systemName: "photo").foregroundStyle(.secondary) }
-                }
-                Image(systemName: "plus").font(.system(size: 22, weight: .bold)).foregroundStyle(.yellow)
-                    .shadow(color: .black, radius: 1)
-            }
-            .frame(width: 120, height: 120)
-            .clipShape(RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(.white.opacity(0.5), lineWidth: 1))
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Face this way").font(.footnote.weight(.semibold))
-                Text("This sets which way the new 360 turns, so its arrows line up with the rest of the tour. The closer you match the picture, the better.")
-                    .font(.caption2)
-                Text("The stop keeps its position on the map from the original tour. Only its photos are replaced.")
-                    .font(.caption2.weight(.semibold))
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(10)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+        TourFacingCard(image: reference, loaded: referenceLoaded, title: "Face this way",
+                       detail: "This sets which way the new 360 turns, so its arrows line up with the rest of the tour. The closer you match the picture, the better.",
+                       note: "The stop keeps its position on the map from the original tour. Only its photos are replaced.")
     }
 
-    private var crosshair: some View {
-        Image(systemName: "plus").font(.system(size: 34, weight: .bold)).foregroundStyle(.yellow)
-            .shadow(color: .black, radius: 1)
-            .allowsHitTesting(false)
-    }
+    private var crosshair: some View { TourFacingCard.crosshair }
 
     @ViewBuilder private var controls: some View {
         if phase == .capturing {

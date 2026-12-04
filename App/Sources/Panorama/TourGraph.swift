@@ -234,4 +234,179 @@ enum TourGraph {
         while a < -Float.pi { a += full }
         return a
     }
+
+    // MARK: Floors (plan B4)
+    //
+    // A stop's height is the phone's height while its 360 was taken (ARKit y). Sorted by height, a gap of more than
+    // `floorGap` between two consecutive stops starts a new floor; floor 0 is the lowest. Floors are always worked out
+    // from the stops (never stored), so they stay right after a stop is deleted or retaken. A stop half way up a
+    // staircase can join two floors into one (each gap is then under 1.8 m); that only shows both floors at once.
+
+    static let floorGap: Float = 1.8
+
+    /// The floor of every stop (same order as `heights`). Equal heights always share a floor.
+    static func floors(heights: [Float]) -> [Int] {
+        var out = [Int](repeating: 0, count: heights.count)
+        guard heights.count > 1 else { return out }
+        let order: [Int] = heights.indices.sorted { a, b in heights[a] != heights[b] ? heights[a] < heights[b] : a < b }
+        var floor = 0
+        for k in 1..<order.count {
+            let gap: Float = heights[order[k]] - heights[order[k - 1]]
+            if gap > floorGap { floor += 1 }
+            out[order[k]] = floor
+        }
+        return out
+    }
+
+    /// How many floors `floors` (from `floors(heights:)`) holds; 1 for an empty tour.
+    static func floorCount(_ floors: [Int]) -> Int {
+        (floors.max() ?? 0) + 1
+    }
+
+    /// The floor of the stop nearest in height to `height` (for the phone while capturing, and for the two ends of
+    /// a walked leg, which are the positions of its two stops). 0 with no stops.
+    static func floor(ofHeight height: Float, heights: [Float], floors: [Int]) -> Int {
+        var best = -1
+        var bestGap = Float.greatestFiniteMagnitude
+        for k in heights.indices where k < floors.count {
+            let gap = abs(heights[k] - height)
+            if gap < bestGap { bestGap = gap; best = k }
+        }
+        return best >= 0 ? floors[best] : 0
+    }
+
+    /// How a walked leg is drawn on a map showing floor `shown`.
+    enum LegLook: Equatable {
+        /// Both ends on another floor.
+        case otherFloor
+        /// Both ends on this floor.
+        case plain
+        /// One end on this floor and the other elsewhere (stairs): drawn, with a stairs mark at the end on the
+        /// other floor (`markAtEnd` true: the last point; false: the first).
+        case stairs(markAtEnd: Bool)
+    }
+
+    static func legLook(fromFloor: Int, toFloor: Int, shown: Int) -> LegLook {
+        if fromFloor == shown && toFloor == shown { return .plain }
+        if fromFloor == shown { return .stairs(markAtEnd: true) }
+        if toFloor == shown { return .stairs(markAtEnd: false) }
+        return .otherFloor
+    }
+
+    // MARK: Adding stops to an existing tour (plan B5)
+    //
+    // A new AR session has its own coordinates. `Alignment` carries a point from the new session into the tour's:
+    //     tour = R(yaw) * session + shift
+    // where R(yaw) is the usual right-handed turn about y (simd_quatf(angle: yaw, axis: y), SceneKit's eulerAngles.y),
+    // which carries a direction at heading h to heading h - yaw (heading = atan2(x, -z), as above).
+    //
+    // The person stands on an existing stop K (stored position P, rotation r), faces the way the middle of K's
+    // panorama looks and taps "I'm here" with the phone at session position c, facing session heading `faced`.
+    // - Heading: K's panorama middle (its own session's heading 0) is drawn at tour heading 0 - r (`tourHeading`).
+    //   The person faces that same physical direction, which is `faced` in the new session. So tour heading =
+    //   session heading + (-r - faced) for every direction, i.e. R(yaw) with yaw = faced + r (the same sum as
+    //   `retakeRotation`).
+    // - Position: the phone at c is where the phone was when K was taken, so R(yaw) c + shift = P, i.e.
+    //   shift = P - R(yaw) c. That includes height: the phone's height at "I'm here" becomes K's stored camera
+    //   height, so the new stops' heights (and floors) match the old ones.
+    // - A stop taken in the new session is stitched on that session's axes (centreYaw 0): the panorama's column at
+    //   longitude L shows session heading L, which is tour heading L - yaw. The viewer draws it at L - rotation,
+    //   so its rotation is yaw (plus the stop's own anchor turn `phi` from ARKit's corrections, which is already
+    //   in session terms: rotation = phi + yaw; see `tourRotation`).
+    // The result is only as good as the person's match: a stop stood 20 cm off moves every new stop by 20 cm, and
+    // facing 5° off turns them by 5° about K (about 0.4 m at 5 m).
+
+    struct Alignment: Equatable {
+        var yaw: Float
+        var shift: SIMD3<Float>
+
+        static let identity = Alignment(yaw: 0, shift: SIMD3<Float>(0, 0, 0))
+
+        /// R(yaw) p: exact (no rounding) when yaw is 0.
+        func turn(_ p: SIMD3<Float>) -> SIMD3<Float> {
+            if yaw == 0 { return p }
+            let c = cos(yaw)
+            let s = sin(yaw)
+            let x: Float = c * p.x + s * p.z
+            let z: Float = c * p.z - s * p.x
+            return SIMD3<Float>(x, p.y, z)
+        }
+
+        /// A session point in tour coordinates.
+        func apply(_ p: SIMD3<Float>) -> SIMD3<Float> {
+            let turned = turn(p)
+            return turned + shift
+        }
+
+        /// The other way: tour coordinates to the session's.
+        func inverse() -> Alignment {
+            let back = Alignment(yaw: -yaw, shift: SIMD3<Float>(0, 0, 0))
+            let moved: SIMD3<Float> = back.turn(shift)
+            return Alignment(yaw: -yaw, shift: -moved)
+        }
+
+        /// This alignment followed by `next` (next.apply(self.apply(p))).
+        func then(_ next: Alignment) -> Alignment {
+            let moved: SIMD3<Float> = next.turn(shift)
+            return Alignment(yaw: TourGraph.wrap(yaw + next.yaw), shift: moved + next.shift)
+        }
+
+        /// The tour heading of a direction at `sessionHeading` in the session.
+        func tourHeading(sessionHeading: Float) -> Float {
+            TourGraph.wrap(sessionHeading - yaw)
+        }
+
+        /// `rotation` for a stop taken in the session whose anchor ARKit turned by `phi` (0 without a correction).
+        func tourRotation(sessionRotation phi: Float) -> Float {
+            TourGraph.wrap(phi + yaw)
+        }
+    }
+
+    /// The alignment fixed by standing on stop K (position `stopPosition`, rotation `stopRotation`) with the phone at
+    /// `phonePosition`, facing `faced`, both in the new session (see above).
+    static func alignment(stopPosition: SIMD3<Float>, stopRotation: Float, phonePosition: SIMD3<Float>, faced: Float) -> Alignment {
+        let yaw = wrap(faced + stopRotation)
+        let turned = Alignment(yaw: yaw, shift: SIMD3<Float>(0, 0, 0)).turn(phonePosition)
+        let shift: SIMD3<Float> = stopPosition - turned
+        return Alignment(yaw: yaw, shift: shift)
+    }
+
+    /// Where an added session's first new leg starts: the last point of `path` (tour coordinates, walking order)
+    /// that comes within `reach` across and `maxRise` in height of an existing stop, with that stop. Nil when the
+    /// path passes no stop (then the first new stop gets no leg; rule 2 may still link it).
+    struct Passed: Equatable {
+        var stop: Int          // index into `stops`
+        var at: Int            // index into `path`
+    }
+
+    static func lastStopPassed(path: [SIMD3<Float>], stops: [SIMD3<Float>], reach: Float = 1.0) -> Passed? {
+        let limit = reach * reach
+        var k = path.count - 1
+        while k >= 0 {
+            let p = path[k]
+            var best = -1
+            var bestD = limit
+            for (j, s) in stops.enumerated() {
+                if abs(s.y - p.y) >= maxRise { continue }
+                let dx = s.x - p.x
+                let dz = s.z - p.z
+                let d = dx * dx + dz * dz
+                if d <= bestD { bestD = d; best = j }
+            }
+            if best >= 0 { return Passed(stop: best, at: k) }
+            k -= 1
+        }
+        return nil
+    }
+
+    /// The id for the next new stop: one more than the highest id in the tour or among the stop folders on disk
+    /// (names "NN"; "NN-retake" and the like are ignored), so an id is never given to two folders.
+    static func nextStopID(ids: [Int], folderNames: [String]) -> Int {
+        var top = -1
+        for id in ids { top = max(top, id) }
+        for name in folderNames {
+            if let n = Int(name), n >= 0 { top = max(top, n) }
+        }
+        return top + 1
+    }
 }

@@ -21,6 +21,11 @@ html, body { margin: 0; height: 100%; background: #000; color: #fff; overflow: h
 #map { position: fixed; right: 12px; top: 12px; width: 150px; height: 150px; background: rgba(0,0,0,.45);
   border: 1px solid rgba(255,255,255,.25); border-radius: 12px; }
 #map .dot { cursor: pointer; }
+#map .faint, #map .faint-path, #map .stairs { pointer-events: none; }
+#floors { position: fixed; right: 12px; top: 168px; display: none; gap: 4px; }
+#floors button { font: inherit; font-size: 12px; color: #fff; background: rgba(0,0,0,.55); border: 1px solid rgba(255,255,255,.3);
+  border-radius: 8px; padding: 3px 8px; cursor: pointer; }
+#floors button.on { background: #ffd60a; color: #000; border-color: #ffd60a; }
 #help { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); max-width: calc(100vw - 32px);
   font-size: 12px; opacity: .75; background: rgba(0,0,0,.45); padding: 5px 10px; border-radius: 8px;
   pointer-events: none; text-align: center; }
@@ -31,6 +36,7 @@ html, body { margin: 0; height: 100%; background: #000; color: #fff; overflow: h
 <div id="view"><svg id="arrows" xmlns="http://www.w3.org/2000/svg"></svg></div>
 <div id="hud"><div id="name"></div><div id="count"></div></div>
 <svg id="map" viewBox="0 0 150 150" xmlns="http://www.w3.org/2000/svg"></svg>
+<div id="floors"></div>
 <div id="help">Drag to look around · scroll or pinch to zoom · click an arrow (or press Enter) to walk</div>
 <div id="msg"></div>
 <script>
@@ -46,6 +52,11 @@ html, body { margin: 0; height: 100%; background: #000; color: #fff; overflow: h
  - Stop positions, floor arrows and the mini-map are in tour (ARKit world) coordinates and are not turned.
    The map has -z up and +x to the right, like the app's TourMap.
  - The view starts at heading 0 and keeps its heading from stop to stop, as in the app.
+ - Floors (plan B4): each stop has `floor` (0 = lowest; stops more than 1.8 m apart in height after sorting are on
+   different floors) and each path its two ends' floors in `pathFloors`. With more than one floor the mini-map shows
+   the current stop's floor (or the one picked with the floor buttons); other floors are faint, a path joining two
+   floors (stairs) is drawn on both with a stairs mark at its end on the other floor, and an arrow to a stop on
+   another floor says UP or DOWN, as in the app.
  Renderers: WebGL (a full-screen quad, the formula above per pixel). If WebGL is missing, or the browser refuses
  the image as a texture (Chrome and Firefox treat file:// images as cross-origin), it falls back to a 2D canvas
  that draws the panorama in small cells, each an affine piece of the image (drawing is allowed, only reading
@@ -60,11 +71,13 @@ var TOUR = /*TOUR_DATA*/null;
   function fail(text) { var m = document.getElementById("msg"); m.textContent = text; m.style.display = "flex"; }
   if (!TOUR || !TOUR.stops || !TOUR.stops.length) { fail("This page has no tour in it."); return; }
   var stops = TOUR.stops, eye = TOUR.eyeHeight || 1.45;
+  var floorOf = stops.map(function (s) { return s.floor || 0; });
+  var floorCount = Math.max.apply(null, floorOf) + 1;
   document.title = TOUR.name || "Tour";
   document.getElementById("name").textContent = TOUR.name || "Tour";
 
   // State, also read by the automated test (Tests/TourViewer).
-  var st = window.tourViewer = { h: 0, p: 0, fov: 75, cur: -1, from: -1, mix: 1, renderer: "", error: "" };
+  var st = window.tourViewer = { h: 0, p: 0, fov: 75, cur: -1, from: -1, mix: 1, renderer: "", error: "", floor: floorOf[0] };
   var W = 1, H = 1, dirty = true, busy = false, fadeStart = 0, FADE = 450;
 
   // ---------- images ----------
@@ -252,6 +265,8 @@ var TOUR = /*TOUR_DATA*/null;
   // Same geometry as PanoSceneController.setMarkers: an arrow (0.8 m square image) on the floor, eye height
   // below, `near` metres towards the linked stop, pointing at it; a disc at the stop itself when far enough.
   var CHEVRON = [[-0.25, -0.131], [0, 0.181], [0.25, -0.131]];   // (right, forward) metres, from the app's 256 px image
+  var STAIRS = [[-0.25, -0.038], [0, 0.275], [0.25, -0.038]];   // the app's UP / DOWN image: chevron further on,
+  var WORD_AT = -0.25;                                             // the word centred this far back
   var marks = [];
   function el(name, attrs, parent) {
     var e = document.createElementNS(SVGNS, name);
@@ -270,12 +285,18 @@ var TOUR = /*TOUR_DATA*/null;
       var h = Math.atan2(dx, -dz), near = Math.min(2.6, Math.max(1.2, dist * 0.7));
       var g = el("g", { "class": "arrow", "data-to": j }, svg);
       g.addEventListener("click", function (ev) { if (!dragged) { ev.stopPropagation(); go(j); } });
+      var change = floorOf[j] - floorOf[st.cur];
       var m = {
-        g: g, h: h, centre: [Math.sin(h) * near, -eye, -Math.cos(h) * near],
+        g: g, h: h, centre: [Math.sin(h) * near, -eye, -Math.cos(h) * near], shape: change ? STAIRS : CHEVRON,
         edge: el("polyline", { fill: "none", stroke: "rgba(0,0,0,.55)", "stroke-linecap": "round", "stroke-linejoin": "round" }, g),
         body: el("polyline", { fill: "none", stroke: "rgba(255,255,255,.95)", "stroke-linecap": "round", "stroke-linejoin": "round" }, g),
         hit: el("polygon", { "class": "hit", fill: "rgba(0,0,0,0)" }, g)
       };
+      if (change) {
+        m.word = el("text", { "class": "stairs-label", "text-anchor": "middle", fill: "rgba(255,255,255,.95)", stroke: "rgba(0,0,0,.6)",
+          "paint-order": "stroke", "font-weight": 800 }, g);
+        m.word.textContent = change > 0 ? "UP" : "DOWN";
+      }
       if (dist > near + 0.8 && dist < 14) {
         m.disc = el("polygon", { "class": "disc", fill: "rgba(255,255,255,.35)", stroke: "rgba(255,255,255,.95)" }, g);
         m.discAt = [dx, dy - eye, dz];
@@ -287,7 +308,7 @@ var TOUR = /*TOUR_DATA*/null;
     marks.forEach(function (m) {
       var ch = Math.cos(m.h), sh = Math.sin(m.h);
       function at(r, f) { return [m.centre[0] + r * ch + f * sh, m.centre[1], m.centre[2] + r * sh - f * ch]; }
-      var pts = CHEVRON.map(function (c) { return project(B, at(c[0], c[1])); });
+      var pts = m.shape.map(function (c) { return project(B, at(c[0], c[1])); });
       var sq = [[-0.4, -0.4], [0.4, -0.4], [0.4, 0.4], [-0.4, 0.4]].map(function (c) { return project(B, at(c[0], c[1])); });
       var mid = project(B, m.centre);
       if (!mid || pts.some(function (p) { return !p; }) || sq.some(function (p) { return !p; })) { m.g.style.display = "none"; return; }
@@ -296,6 +317,11 @@ var TOUR = /*TOUR_DATA*/null;
       m.edge.setAttribute("points", str); m.edge.setAttribute("stroke-width", (0.18 * mid[2]).toFixed(1));
       m.body.setAttribute("points", str); m.body.setAttribute("stroke-width", (0.125 * mid[2]).toFixed(1));
       m.hit.setAttribute("points", sq.map(function (p) { return p[0].toFixed(1) + "," + p[1].toFixed(1); }).join(" "));
+      if (m.word) {
+        var w = project(B, at(0, WORD_AT)), size = Math.max(1, 0.16 * w[2]);
+        m.word.setAttribute("x", w[0].toFixed(1)); m.word.setAttribute("y", (w[1] + 0.36 * size).toFixed(1));
+        m.word.setAttribute("font-size", size.toFixed(1)); m.word.setAttribute("stroke-width", (0.22 * size).toFixed(1));
+      }
       if (m.disc) {
         var ring = [];
         for (var k = 0; k < 24; k++) {
@@ -310,34 +336,83 @@ var TOUR = /*TOUR_DATA*/null;
   }
 
   // ---------- mini-map ----------
-  var wedge, dots = [];
-  (function buildMap() {
-    var pts = stops.map(function (s) { return [s.position[0], s.position[2]]; }), all = pts.slice();
+  // Fitted to every floor's stops and paths, so it keeps its scale when the floor changes.
+  var wedge, dots = [], pts = stops.map(function (s) { return [s.position[0], s.position[2]]; }), place;
+  (function frameMap() {
+    var all = pts.slice();
     (TOUR.paths || []).forEach(function (l) { all = all.concat(l); });
     var lo = [Infinity, Infinity], hi = [-Infinity, -Infinity];
     all.forEach(function (p) { lo = [Math.min(lo[0], p[0]), Math.min(lo[1], p[1])]; hi = [Math.max(hi[0], p[0]), Math.max(hi[1], p[1])]; });
     var span = Math.max(hi[0] - lo[0], hi[1] - lo[1], 2), s = (150 - 24) / span, o = [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2];
-    function place(p) { return [75 + (p[0] - o[0]) * s, 75 + (p[1] - o[1]) * s]; }
-    var lines = TOUR.paths && TOUR.paths.length ? TOUR.paths : [pts];
-    lines.forEach(function (l) {
-      if (l.length > 1) el("polyline", { points: l.map(function (p) { return place(p).map(function (v) { return v.toFixed(1); }).join(","); }).join(" "),
-        fill: "none", stroke: "rgba(255,255,255,.4)", "stroke-width": 1.2, "stroke-linecap": "round", "stroke-linejoin": "round", "class": "path" }, map);
-    });
+    place = function (p) { return [75 + (p[0] - o[0]) * s, 75 + (p[1] - o[1]) * s]; };
+  })();
+  function polyline(l, attrs) {
+    attrs.points = l.map(function (p) { return place(p).map(function (v) { return v.toFixed(1); }).join(","); }).join(" ");
+    attrs.fill = "none"; attrs["stroke-width"] = 1.2; attrs["stroke-linecap"] = "round"; attrs["stroke-linejoin"] = "round";
+    return el("polyline", attrs, map);
+  }
+  function stairsMark(p) {
+    var c = place(p), g = el("g", { "class": "stairs", transform: "translate(" + c[0].toFixed(1) + "," + c[1].toFixed(1) + ")" }, map);
+    el("circle", { r: 7.5, fill: "rgba(0,0,0,.7)", stroke: "rgba(255,255,255,.8)", "stroke-width": 1 }, g);
+    el("polyline", { points: "-4,4 -4,1.5 -1.5,1.5 -1.5,-1 1,-1 1,-3.5 4,-3.5", fill: "none", stroke: "#fff", "stroke-width": 1.4,
+      "stroke-linejoin": "round", "stroke-linecap": "round" }, g);
+  }
+  // Draws the floor `st.floor`: its stops and paths as before, other floors faint, stairs on both.
+  function drawMap() {
+    while (map.firstChild) map.removeChild(map.firstChild);
+    dots = [];
+    var multi = floorCount > 1, f = st.floor, ends = TOUR.pathFloors || [], marks = [];
+    if (TOUR.paths && TOUR.paths.length) {
+      TOUR.paths.forEach(function (l, k) {
+        if (l.length < 2) return;
+        var e = ends[k] || [0, 0], a = multi ? e[0] : f, b = multi ? e[1] : f;
+        if (a !== f && b !== f) { polyline(l, { stroke: "rgba(255,255,255,.12)", "class": "faint-path" }); return; }
+        polyline(l, { stroke: "rgba(255,255,255,.4)", "class": "path" });
+        if (a !== b) marks.push(a === f ? l[l.length - 1] : l[0]);
+      });
+    } else {
+      var own = pts.filter(function (p, i) { return !multi || floorOf[i] === f; });
+      if (own.length > 1) polyline(own, { stroke: "rgba(255,255,255,.4)", "class": "path" });
+    }
+    marks.forEach(stairsMark);
     wedge = el("path", { fill: "rgba(255,214,10,.45)" }, map);
     pts.forEach(function (p, i) {
-      var c = place(p), d = el("circle", { "class": "dot", "data-i": i, cx: c[0].toFixed(1), cy: c[1].toFixed(1), r: 4, fill: "#fff",
+      var c = place(p);
+      if (multi && floorOf[i] !== f) {
+        el("circle", { "class": "faint", "data-i": i, cx: c[0].toFixed(1), cy: c[1].toFixed(1), r: 3, fill: "rgba(255,255,255,.22)" }, map);
+        dots[i] = null;
+        return;
+      }
+      var d = el("circle", { "class": "dot", "data-i": i, cx: c[0].toFixed(1), cy: c[1].toFixed(1), r: 4, fill: "#fff",
         stroke: "rgba(0,0,0,0)", "stroke-width": 16 }, map);
       d.addEventListener("click", function () { go(i); });
-      dots.push({ el: d, c: c });
+      dots[i] = { el: d, c: c };
     });
-  })();
+  }
   function mapUpdate() {
-    dots.forEach(function (d, i) { d.el.setAttribute("r", i === st.cur ? 6 : 4); d.el.setAttribute("fill", i === st.cur ? "#ffd60a" : "#fff"); });
-    if (st.cur < 0) return;
+    dots.forEach(function (d, i) { if (d) { d.el.setAttribute("r", i === st.cur ? 6 : 4); d.el.setAttribute("fill", i === st.cur ? "#ffd60a" : "#fff"); } });
+    if (st.cur < 0 || !dots[st.cur]) { wedge.setAttribute("d", ""); return; }
     var c = dots[st.cur].c, a0 = st.h - PI / 2 - 0.5, a1 = st.h - PI / 2 + 0.5;
     wedge.setAttribute("d", "M" + c[0] + "," + c[1] + "L" + (c[0] + 22 * Math.cos(a0)) + "," + (c[1] + 22 * Math.sin(a0)) +
       "A22,22 0 0 1 " + (c[0] + 22 * Math.cos(a1)) + "," + (c[1] + 22 * Math.sin(a1)) + "Z");
   }
+  // The floor buttons, only with more than one floor.
+  var floorsBox = document.getElementById("floors");
+  function showFloor(f) {
+    if (f !== st.floor) { st.floor = f; drawMap(); }
+    Array.prototype.forEach.call(floorsBox.children, function (b) { b.className = +b.getAttribute("data-floor") === st.floor ? "on" : ""; });
+    mapUpdate();
+  }
+  if (floorCount > 1) {
+    floorsBox.style.display = "flex";
+    for (var fk = 0; fk < floorCount; fk++) (function (k) {
+      var b = document.createElement("button");
+      b.textContent = "Floor " + (k + 1); b.setAttribute("data-floor", k);
+      b.addEventListener("click", function () { b.blur(); showFloor(k); });
+      floorsBox.appendChild(b);
+    })(fk);
+  }
+  drawMap();
   function hud() {
     document.getElementById("count").textContent = st.error || ("Stop " + (st.cur + 1) + " of " + stops.length);
   }
@@ -350,7 +425,7 @@ var TOUR = /*TOUR_DATA*/null;
       busy = false;
       if (st.cur >= 0) { st.from = st.cur; st.mix = 0; fadeStart = performance.now(); }
       st.cur = j;
-      buildArrows(); hud(); mapUpdate(); dirty = true;
+      buildArrows(); hud(); showFloor(floorOf[j]); dirty = true;
       (stops[j].links || []).forEach(function (k) { load(k); });     // preload the neighbours
     });
   }
