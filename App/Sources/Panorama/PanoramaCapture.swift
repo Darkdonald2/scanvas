@@ -865,7 +865,7 @@ struct PanoramaCaptureView: View {
             model.stop()
             var p = project
             do {
-                let report = try await PanoramaBuilder.build(folder: store.folder(for: project)) { f, s in
+                let report = try await PanoramaBuilder.build(folder: store.folder(for: project), name: project.name) { f, s in
                     Task { @MainActor in progress = f; step = s }
                 }
                 p.summary = "360° · \(model.savedShots) photos · \(report.width) × \(report.width / 2)"
@@ -904,13 +904,15 @@ enum PanoramaBuilder {
     static var tourWidth: Int { ProcessInfo.processInfo.physicalMemory >= 6 << 30 ? 6144 : 4096 }
 
     /// A single 360 photo: PanoShots → panorama.jpg, thumbnail and report in the project folder.
-    static func build(folder: URL, refine: Bool = true, progress: @escaping (Double, String) -> Void) async throws -> Result {
+    /// `name` is the scan's name, for the floor disc (read from project.json when nil).
+    static func build(folder: URL, refine: Bool = true, name: String? = nil,
+                      progress: @escaping (Double, String) -> Void) async throws -> Result {
         try await Task.detached(priority: .userInitiated) {
             ProcessingMonitor.begin()
             defer { ProcessingMonitor.end() }
             let (image, result) = try stitch(shots: folder.appendingPathComponent(ProjectFile.panoShots, isDirectory: true),
                                              to: folder.appendingPathComponent(ProjectFile.panorama),
-                                             width: fullWidth, centreYaw: nil, refine: refine, progress: progress)
+                                             width: fullWidth, centreYaw: nil, refine: refine, label: name, progress: progress)
             writeThumbnail(image, to: folder.appendingPathComponent(ProjectFile.thumbnail))
             let text = "360 photo, stitched \(Date().formatted())\n\(result.report.summary)\n"
             try? text.write(to: folder.appendingPathComponent("processing.txt"), atomically: true, encoding: .utf8)
@@ -918,9 +920,17 @@ enum PanoramaBuilder {
         }.value
     }
 
+    /// Settings › 360 photos and tours › Floor: Off, Blur (default) or a disc with the scan's name (plan C2).
+    static let floorPatchKey = "panoFloorPatch"
+    static var floorPatch: PanoramaStitcher.FloorPatch {
+        let raw = UserDefaults.standard.string(forKey: floorPatchKey) ?? PanoramaStitcher.FloorPatch.blur.rawValue
+        return PanoramaStitcher.FloorPatch(rawValue: raw) ?? .blur
+    }
+
     /// Stitches the photos in `shots` (with their shots.json) and writes the panorama to `file`. Used for single
-    /// 360 photos, every tour stop and retakes, so the setting below applies to all of them.
-    static func stitch(shots: URL, to file: URL, width: Int, centreYaw: Double?, refine: Bool,
+    /// 360 photos, every tour stop and retakes, so the settings below apply to all of them. `label` is the scan's
+    /// name for the floor disc; when nil it is read from the project.json above `shots`.
+    static func stitch(shots: URL, to file: URL, width: Int, centreYaw: Double?, refine: Bool, label: String? = nil,
                        progress: @escaping (Double, String) -> Void) throws -> (CGImage, Result) {
         let data = try Data(contentsOf: shots.appendingPathComponent(listName))
         let capture = try JSONDecoder().decode(PanoCapture.self, from: data)
@@ -929,11 +939,63 @@ enum PanoramaBuilder {
         options.refine = refine
         options.centreYaw = centreYaw
         options.fuseDark = PanoramaCaptureModel.brightWindows
+        options.floorPatch = floorPatch
+        if options.floorPatch == .disc {
+            options.floorLabel = labelImage(label ?? projectName(near: shots) ?? "")
+        }
         ProcessingMonitor.stage("360: stitching \(capture.shots.count) photos")
         let out = try PanoramaStitcher.stitch(folder: shots, shots: capture.shots, options: options, progress: progress)
         progress(0.98, "Saving")
         try PanoramaStitcher.writeJPEG(out.image, to: file)
         return (out.image, Result(width: width, report: out.report))
+    }
+
+    /// The scan's name from the nearest project.json in `folder` or up to three folders above it
+    /// (PanoShots, Stops/NN and Stops/NN-retake all sit below the project folder).
+    static func projectName(near folder: URL) -> String? {
+        var dir = folder
+        for _ in 0..<4 {
+            let info = dir.appendingPathComponent(ProjectFile.info)
+            if let data = try? Data(contentsOf: info), let project = try? JSONDecoder().decode(ScanProject.self, from: data) {
+                return project.name
+            }
+            dir = dir.deletingLastPathComponent()
+        }
+        return nil
+    }
+
+    /// White text on a clear square, for the floor disc. Nil for an empty name (a plain disc).
+    static func labelImage(_ text: String) -> CGImage? {
+        let name = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return nil }
+        let side: CGFloat = 512
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = false
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format)
+        let image = renderer.image { _ in
+            let style = NSMutableParagraphStyle()
+            style.alignment = .center
+            style.lineBreakMode = .byWordWrapping
+            var size: CGFloat = 96
+            var attributes: [NSAttributedString.Key: Any] = [:]
+            var box = CGRect.zero
+            // Shrink the text until it fits the square (at most about three lines).
+            while size >= 28 {
+                attributes = [.font: UIFont.systemFont(ofSize: size, weight: .semibold),
+                              .foregroundColor: UIColor(white: 1, alpha: 0.9),
+                              .paragraphStyle: style]
+                box = (name as NSString).boundingRect(with: CGSize(width: side, height: .greatestFiniteMagnitude),
+                                                      options: [.usesLineFragmentOrigin], attributes: attributes, context: nil)
+                if box.height <= side { break }
+                size -= 8
+            }
+            let height = min(side, ceil(box.height))
+            let rect = CGRect(x: 0, y: (side - height) / 2, width: side, height: height)
+            (name as NSString).draw(with: rect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+                                    attributes: attributes, context: nil)
+        }
+        return image.cgImage
     }
 
     /// The middle of the panorama (90° each way), small.

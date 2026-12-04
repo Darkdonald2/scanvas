@@ -508,7 +508,7 @@ struct PanoramaDetailView: View {
         step = "Stitching"
         progress = 0
         do {
-            let result = try await PanoramaBuilder.build(folder: store.folder(for: project), refine: refine) { f, s in
+            let result = try await PanoramaBuilder.build(folder: store.folder(for: project), refine: refine, name: current.name) { f, s in
                 Task { @MainActor in progress = f; step = s }
             }
             var p = current

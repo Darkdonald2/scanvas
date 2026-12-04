@@ -6,8 +6,9 @@
 // brightness. Their directions are then knocked 0.5-1.2 degrees off, as ARKit's can be, and the stitcher must
 // (1) find the true directions again and (2) reproduce the scene.
 //
-// A second scene (plan C1) has a window 4x brighter than the normal exposure can hold, and checks bright-window
-// fusion.
+// A second scene (plan C1-C3) has a level horizon, a window 4x brighter than the normal exposure can hold and a
+// plain floor with a dark blob straight down (the photographer's feet). It checks bright-window fusion and the
+// floor patch.
 
 import Foundation
 import CoreGraphics
@@ -203,10 +204,10 @@ func fnv(_ px: [UInt8]) -> UInt64 {
 }
 print("HASH exact \(fnv(pixels(exact.image))) rough \(fnv(pixels(rough.image))) tuned \(fnv(pixels(tuned.image)))")
 
-// MARK: Scene B (plan C1)
+// MARK: Scene B (plan C1-C3)
 
 print("")
-print("Scene B: bright window")
+print("Scene B: bright window, floor, horizon")
 let windowLon = (30.0 * Double.pi / 180)...(75.0 * Double.pi / 180)
 let windowLat = (8.0 * Double.pi / 180)...(40.0 * Double.pi / 180)
 let floorColour = SIMD3<Double>(110, 100, 90)
@@ -375,6 +376,67 @@ check(detailFused.std > 3 && detailFused.corr > detailPlain.corr + 0.3, "and it 
 check(eFused < 12 && ePlain < 12, "outside the window the panorama still matches the scene")
 let gainsOK = fused.report.gains.allSatisfy { g in [g.x, g.y, g.z].allSatisfy { $0 > 0.85 && $0 < 1.18 } }
 check(!fused.report.gains.isEmpty && gainsOK, "brightness matching still works with fused photos")
+
+// MARK: Floor patch (plan C2)
+
+print("Stitching scene B with the floor patch…")
+var optionsFloor = optionsB
+optionsFloor.floorPatch = .blur
+let patched = try PanoramaStitcher.stitch(folder: folder, shots: shotsB, options: optionsFloor)
+let pxPatched = pixels(patched.image)
+
+let capR = (90 + PanoramaStitcher.floorPatchPitch) * Double.pi / 180
+let bandR = PanoramaStitcher.floorBandDegrees * Double.pi / 180
+/// Rows wholly above the band (half a row of margin).
+func aboveBand(_ y: Int) -> Bool { latOf(y) + Double.pi / 2 >= capR + bandR + 0.5 * Double.pi / Double(outH) }
+func rowsEqual(_ a: [UInt8], _ b: [UInt8]) -> Bool {
+    for y in 0..<outH where aboveBand(y) {
+        let start = y * outW * 4
+        if a[start..<(start + outW * 4)] != b[start..<(start + outW * 4)] { return false }
+    }
+    return true
+}
+/// Mean colour of the panorama between two distances from straight down (radians).
+func meanColour(_ px: [UInt8], from r0: Double, to r1: Double) -> SIMD3<Double> {
+    var sum = SIMD3<Double>(repeating: 0), n = 0.0
+    for y in 0..<outH {
+        let r = latOf(y) + Double.pi / 2
+        guard r >= r0 && r < r1 else { continue }
+        for x in 0..<outW {
+            let p = (y * outW + x) * 4
+            sum += SIMD3<Double>(Double(px[p]), Double(px[p + 1]), Double(px[p + 2])); n += 1
+        }
+    }
+    return sum / max(1, n)
+}
+let deg = Double.pi / 180
+let ring = meanColour(pxFused, from: 20 * deg, to: 28 * deg)
+let blobBefore = meanColour(pxFused, from: 0, to: 12 * deg)
+let blobAfter = meanColour(pxPatched, from: 0, to: 12 * deg)
+func far(_ a: SIMD3<Double>, _ b: SIMD3<Double>) -> Double { max(abs(a.x - b.x), abs(a.y - b.y), abs(a.z - b.z)) }
+print(String(format: "floor: ring %.0f %.0f %.0f; straight down %.0f %.0f %.0f before the patch, %.0f %.0f %.0f after",
+             ring.x, ring.y, ring.z, blobBefore.x, blobBefore.y, blobBefore.z, blobAfter.x, blobAfter.y, blobAfter.z))
+check(far(blobBefore, ring) > 40, "without the patch the feet show straight down")
+check(far(blobAfter, ring) < 8 && far(blobAfter, floorColour) < 15, "the patch covers them with the floor colour")
+check(rowsEqual(pxPatched, pxFused), "above the band the floor patch changes nothing")
+check(patched.report.floorPatch == .blur, "the report names the floor patch")
+
+// The disc, with a label (a white square) in the middle.
+var copyDisc = pxFused
+let labelSide = 32
+let labelPixels = [UInt8](repeating: 255, count: labelSide * labelSide * 4)
+let labelImage = CGImage(width: labelSide, height: labelSide, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: labelSide * 4,
+                         space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                         provider: CGDataProvider(data: Data(labelPixels) as CFData)!, decode: nil, shouldInterpolate: true, intent: .defaultIntent)!
+copyDisc.withUnsafeMutableBufferPointer { buf in
+    PanoramaStitcher.applyFloorPatch(buf.baseAddress!, width: outW, height: outH, mode: .disc, label: labelImage)
+}
+let discRing = meanColour(copyDisc, from: 18 * deg, to: 19.5 * deg)
+let discCentre = meanColour(copyDisc, from: 0, to: 2 * deg)
+let disc = PanoramaStitcher.floorDiscColour
+check(far(discRing, SIMD3<Double>(Double(disc.x), Double(disc.y), Double(disc.z))) < 3, "the disc is drawn below the patch line")
+check(discCentre.x > 200 && discCentre.y > 200, "the label is drawn in the middle of the disc")
+check(rowsEqual(copyDisc, pxFused), "above the band the disc changes nothing")
 
 
 try? FileManager.default.removeItem(at: folder)

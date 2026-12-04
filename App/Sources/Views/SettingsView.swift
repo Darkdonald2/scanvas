@@ -21,6 +21,7 @@ struct SettingsView: View {
     @AppStorage(Tour.floorsKey) private var tourFloors = true
     @AppStorage(Tour.worldMapKey) private var tourWorldMap = true
     @AppStorage(PanoramaCaptureModel.brightWindowsKey) private var panoBrightWindows = true
+    @AppStorage(PanoramaBuilder.floorPatchKey) private var panoFloorPatch = PanoramaStitcher.FloorPatch.blur.rawValue
 
     var body: some View {
         NavigationStack {
@@ -52,8 +53,13 @@ struct SettingsView: View {
                 }
                 Section {
                     Toggle("Bright windows (two exposures)", isOn: $panoBrightWindows)
+                    Picker("Floor", selection: $panoFloorPatch) {
+                        Text("Off").tag(PanoramaStitcher.FloorPatch.off.rawValue)
+                        Text("Blur").tag(PanoramaStitcher.FloorPatch.blur.rawValue)
+                        Text("Disc with the scan's name").tag(PanoramaStitcher.FloorPatch.disc.rawValue)
+                    }
                 } header: { Text("360 photos and tours") } footer: {
-                    Text("Bright windows: where a photo is more than a little blown out, a second, darker one is taken from the same direction (hold still a moment longer) and the two are combined, so windows keep their view. Switching it off also makes Stitch again ignore darker photos already taken, to compare.")
+                    Text("Bright windows: where a photo is more than a little blown out, a second, darker one is taken from the same direction (hold still a moment longer) and the two are combined, so windows keep their view. Floor: covers the floor straight down, where your feet and shadow show, by blending in the floor around it (Blur) or with a plain disc. Off keeps the photos' own floor. Both apply when a 360 or tour is stitched, so use Stitch again to compare.")
                 }
                 Section {
                     Toggle("Links follow the walked path", isOn: $tourPathLinks)
