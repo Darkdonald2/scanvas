@@ -41,6 +41,8 @@ struct ProjectDetailView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var resumePlan: ProcessingPlan = .nothing
     @State private var resumeState: ProcessingState?
+    /// Plan G3: the "View in AR" sheet.
+    @State private var showAR = false
 
     private var units: UnitSystem { UnitSystem(rawValue: unitsRaw) ?? .metric }
     private var current: ScanProject { store.projects.first { $0.id == project.id } ?? project }
@@ -76,6 +78,10 @@ struct ProjectDetailView: View {
         .navigationTitle(current.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { showAR = true } label: { Label("View in AR", systemImage: "arkit") }
+                    .disabled(loading || processingUnfinished)
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Button { showExport = true } label: { Label("Export", systemImage: "square.and.arrow.up") }
                     .disabled(loading || processingUnfinished)
@@ -121,6 +127,7 @@ struct ProjectDetailView: View {
             // Back in front on this page: continue unfinished processing by itself (plan E2).
             if phase == .active { refreshPlan(); autoContinue() }
         }
+        .sheet(isPresented: $showAR) { ARViewSheet(project: current, folder: store.folder(for: project)) }
         .onChange(of: shading) { _, _ in rebuildScene() }
         .onChange(of: tab) { _, t in if t == .plan && project.kind == .space && section.isEmpty { recomputeSection() } }
     }
