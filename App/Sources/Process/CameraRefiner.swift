@@ -29,77 +29,7 @@ enum CameraRefiner {
     }
 
     // MARK: Target: triangle centres and normals, searchable at three scales
-
-    private struct Grid {
-        let cell: Float
-        var cells: [Int64: [Int32]] = [:]
-
-        init(cell: Float) { self.cell = cell }
-
-        static func key(_ x: Int, _ y: Int, _ z: Int) -> Int64 {
-            (Int64(x) & 0x1FFFFF) << 42 | (Int64(y) & 0x1FFFFF) << 21 | (Int64(z) & 0x1FFFFF)
-        }
-
-        func key(_ p: SIMD3<Float>) -> Int64 {
-            Self.key(Int(floor(p.x / cell)), Int(floor(p.y / cell)), Int(floor(p.z / cell)))
-        }
-
-        mutating func insert(_ index: Int32, _ p: SIMD3<Float>) {
-            cells[key(p), default: []].append(index)
-        }
-
-        /// Nearest point within `maxDist` (which must not be larger than the cell).
-        func nearest(_ p: SIMD3<Float>, maxDist: Float, in centres: [SIMD3<Float>]) -> Int? {
-            let cx = Int(floor(p.x / cell)), cy = Int(floor(p.y / cell)), cz = Int(floor(p.z / cell))
-            var best = -1
-            var bestD = maxDist * maxDist
-            for dx in -1...1 { for dy in -1...1 { for dz in -1...1 {
-                guard let list = cells[Self.key(cx + dx, cy + dy, cz + dz)] else { continue }
-                for i in list {
-                    let d = simd_distance_squared(centres[Int(i)], p)
-                    if d < bestD { bestD = d; best = Int(i) }
-                }
-            } } }
-            return best >= 0 ? best : nil
-        }
-    }
-
-    private struct Target {
-        var centres: [SIMD3<Float>] = []
-        var normals: [SIMD3<Float>] = []
-        var fine = Grid(cell: 0.06)        // every point: matches up to 6 cm
-        var medium = Grid(cell: 0.12)      // one point per 3 cm: matches up to 12 cm
-        var coarse = Grid(cell: 0.5)       // one point per 12 cm: matches up to 50 cm
-
-        init(mesh: MeshData) {
-            let tris = mesh.triangleCount
-            let step = max(1, tris / 1_500_000)
-            centres.reserveCapacity(tris / step)
-            normals.reserveCapacity(tris / step)
-            var seenMedium = Set<Int64>(), seenCoarse = Set<Int64>()
-            for t in stride(from: 0, to: tris, by: step) {
-                let a = mesh.positions[Int(mesh.indices[3 * t])], b = mesh.positions[Int(mesh.indices[3 * t + 1])], c = mesh.positions[Int(mesh.indices[3 * t + 2])]
-                let n = simd_cross(b - a, c - a)
-                let len = simd_length(n)
-                guard len > 1e-8 else { continue }
-                let centre = (a + b + c) / 3
-                let index = Int32(centres.count)
-                centres.append(centre)
-                normals.append(n / len)
-                fine.insert(index, centre)
-                if seenMedium.insert(Grid.key(Int(floor(centre.x / 0.03)), Int(floor(centre.y / 0.03)), Int(floor(centre.z / 0.03)))).inserted {
-                    medium.insert(index, centre)
-                }
-                if seenCoarse.insert(Grid.key(Int(floor(centre.x / 0.12)), Int(floor(centre.y / 0.12)), Int(floor(centre.z / 0.12)))).inserted {
-                    coarse.insert(index, centre)
-                }
-            }
-        }
-
-        func grid(for maxDist: Float) -> Grid {
-            maxDist <= 0.06 ? fine : (maxDist <= 0.12 ? medium : coarse)
-        }
-    }
+    // (SurfaceTarget and SpatialGrid in SurfaceIndex.swift, shared with ScanCompare; unchanged from what was here.)
 
     private struct Fit {
         var share: Float = 0       // share of the photo's depth points lying on the mesh (within 4 cm)
@@ -115,7 +45,7 @@ enum CameraRefiner {
     static func refine(_ frames: [Keyframe], mesh: MeshData, progress: (Double) -> Void) -> Outcome {
         var outcome = Outcome(frames: frames, keep: [Bool](repeating: true, count: frames.count))
         guard mesh.triangleCount > 0, !frames.isEmpty else { return outcome }
-        let target = Target(mesh: mesh)
+        let target = SurfaceTarget(positions: mesh.positions, indices: mesh.indices)
         let count = frames.count
         let original = frames.map { $0.worldToCamera.inverse }
         var samples = [[SIMD3<Float>]](repeating: [], count: count)
@@ -154,7 +84,7 @@ enum CameraRefiner {
 
         // Pass 2 (twice): photos that still fit badly start again from what their neighbours in time needed.
         for round in 0..<2 {
-            let typical = median(fit.indices.filter { usable[$0] }.map { fit[$0].share })
+            let typical = ICPMath.median(fit.indices.filter { usable[$0] }.map { fit[$0].share })
             let poor = (0..<count).filter { usable[$0] && fit[$0].share < 0.8 * typical }
             guard !poor.isEmpty else { break }
             let good = (0..<count).filter { corrected[$0] && fit[$0].share >= 0.8 * typical }
@@ -181,14 +111,14 @@ enum CameraRefiner {
 
         // Photos that still fit far worse than the rest would only paint things in the wrong place.
         let shares = fit.indices.filter { usable[$0] }.map { fit[$0].share }
-        let typical = median(shares)
+        let typical = ICPMath.median(shares)
         var keep = [Bool](repeating: true, count: count)
         var dropped = 0
         for i in 0..<count where usable[i] && fit[i].share < max(0.25, 0.6 * typical) {
             keep[i] = false
             dropped += 1
         }
-        outcome.fitBefore = median(fit0.indices.filter { usable[$0] }.map { fit0[$0].share })
+        outcome.fitBefore = ICPMath.median(fit0.indices.filter { usable[$0] }.map { fit0[$0].share })
         guard Double(dropped) <= 0.35 * Double(count) else {
             // The mesh and the photos disagree too widely to judge by; leave everything as it was.
             return outcome
@@ -230,7 +160,7 @@ enum CameraRefiner {
         return samples
     }
 
-    private static func fitness(_ samples: [SIMD3<Float>], _ pose: simd_float4x4, _ target: Target) -> Fit {
+    private static func fitness(_ samples: [SIMD3<Float>], _ pose: simd_float4x4, _ target: SurfaceTarget) -> Fit {
         var inliers = 0
         var sum: Float = 0
         for s in samples {
@@ -262,7 +192,7 @@ enum CameraRefiner {
     }
 
     /// Point-to-plane ICP down the given ladder of search distances. Returns the new camera-to-world pose.
-    private static func icp(_ samples: [SIMD3<Float>], _ start: simd_float4x4, _ target: Target,
+    private static func icp(_ samples: [SIMD3<Float>], _ start: simd_float4x4, _ target: SurfaceTarget,
                             _ ladder: [(Float, Int)]) -> simd_float4x4? {
         var pose = start
         for (maxDist, rounds) in ladder {
@@ -302,56 +232,17 @@ enum CameraRefiner {
                 let turn = (A[0] + A[7] + A[14]) / 3, move = (A[21] + A[28] + A[35]) / 3
                 for a in 0..<3 { A[a * 6 + a] += 0.02 * turn }
                 for a in 3..<6 { A[a * 6 + a] += 0.02 * move }
-                guard let x = solve6(A, b), x.allSatisfy({ $0.isFinite }) else { return nil }
+                guard let x = ICPMath.solve6(A, b), x.allSatisfy({ $0.isFinite }) else { return nil }
                 var omega = SIMD3(Float(x[0]), Float(x[1]), Float(x[2])), t = SIMD3(Float(x[3]), Float(x[4]), Float(x[5]))
                 let maxMove = maxDist / 2, maxTurn: Float = maxDist > 0.1 ? 0.06 : 0.02
                 if simd_length(t) > maxMove { t *= maxMove / simd_length(t) }
                 if simd_length(omega) > maxTurn { omega *= maxTurn / simd_length(omega) }
                 let angle = simd_length(omega)
                 let rot = angle > 1e-9 ? simd_float4x4(simd_quatf(angle: angle, axis: omega / angle)) : matrix_identity_float4x4
-                pose = translation(centre + t) * rot * translation(-centre) * pose
+                pose = ICPMath.translation(centre + t) * rot * ICPMath.translation(-centre) * pose
                 if angle < 1e-4 && simd_length(t) < 1e-4 { break }
             }
         }
         return pose
-    }
-
-    private static func median(_ values: [Float]) -> Float {
-        guard !values.isEmpty else { return 0 }
-        let s = values.sorted()
-        return s[s.count / 2]
-    }
-
-    private static func translation(_ t: SIMD3<Float>) -> simd_float4x4 {
-        var m = matrix_identity_float4x4
-        m.columns.3 = SIMD4(t, 1)
-        return m
-    }
-
-    /// Solves the 6×6 system with Gaussian elimination and partial pivoting.
-    private static func solve6(_ a: [Double], _ b: [Double]) -> [Double]? {
-        var m = a, r = b
-        for col in 0..<6 {
-            var piv = col
-            for row in (col + 1)..<6 where abs(m[row * 6 + col]) > abs(m[piv * 6 + col]) { piv = row }
-            guard abs(m[piv * 6 + col]) > 1e-12 else { return nil }
-            if piv != col {
-                for k in 0..<6 { m.swapAt(col * 6 + k, piv * 6 + k) }
-                r.swapAt(col, piv)
-            }
-            for row in (col + 1)..<6 {
-                let f = m[row * 6 + col] / m[col * 6 + col]
-                guard f != 0 else { continue }
-                for k in col..<6 { m[row * 6 + k] -= f * m[col * 6 + k] }
-                r[row] -= f * r[col]
-            }
-        }
-        var x = [Double](repeating: 0, count: 6)
-        for row in stride(from: 5, through: 0, by: -1) {
-            var s = r[row]
-            for k in (row + 1)..<6 { s -= m[row * 6 + k] * x[k] }
-            x[row] = s / m[row * 6 + row]
-        }
-        return x
     }
 }
