@@ -150,6 +150,12 @@ struct TourMap: View {
     /// Walked paths (x, z), drawn as thin lines under the dots. Without any, a line joins the stops in order.
     var paths: [[SIMD2<Float>]] = []
     var onTap: ((Int) -> Void)?
+    /// Holding a finger on a stop for half a second (the viewer offers Retake and Delete).
+    var onLongPress: ((Int) -> Void)? = nil
+    /// The touch in progress: where it started, a token for its long-press timer, and whether that fired.
+    @State private var pressStart: CGPoint? = nil
+    @State private var pressToken: UUID? = nil
+    @State private var longFired = false
 
     private struct Frame {
         var origin: SIMD2<Float>
@@ -217,20 +223,54 @@ struct TourMap: View {
                 }
             }
             .contentShape(Rectangle())
-            .onTapGesture { location in
-                guard let onTap else { return }
-                var best = -1
-                var bestDistance: CGFloat = 28
-                for (i, p) in points.enumerated() {
-                    let c = frame.place(p)
-                    let d = hypot(c.x - location.x, c.y - location.y)
-                    if d < bestDistance { bestDistance = d; best = i }
-                }
-                if best >= 0 { onTap(best) }
-            }
+            .gesture(pressGesture(frame))
         }
         .background(.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(.white.opacity(0.25), lineWidth: 1))
+    }
+
+    /// The stop nearest to a touch (within 28 points), if any.
+    private func stop(near location: CGPoint, _ frame: Frame) -> Int? {
+        var best = -1
+        var bestDistance: CGFloat = 28
+        for (i, p) in points.enumerated() {
+            let c = frame.place(p)
+            let d = hypot(c.x - location.x, c.y - location.y)
+            if d < bestDistance { bestDistance = d; best = i }
+        }
+        return best >= 0 ? best : nil
+    }
+
+    /// A tap jumps to a stop (`onTap`); holding still on one for half a second calls `onLongPress` instead.
+    /// Built from one drag so the two never both fire. Main thread.
+    private func pressGesture(_ frame: Frame) -> some Gesture {
+        DragGesture(minimumDistance: 0)
+            .onChanged { g in
+                if pressStart == nil {
+                    let start = g.startLocation
+                    let token = UUID()
+                    pressStart = start
+                    pressToken = token
+                    longFired = false
+                    guard onLongPress != nil else { return }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                        guard pressToken == token, !longFired, let i = stop(near: start, frame) else { return }
+                        longFired = true
+                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                        onLongPress?(i)
+                    }
+                } else if let start = pressStart, hypot(g.location.x - start.x, g.location.y - start.y) > 12 {
+                    pressToken = nil            // moved: not a long press
+                }
+            }
+            .onEnded { g in
+                let start = pressStart ?? g.startLocation
+                let fired = longFired
+                pressStart = nil
+                pressToken = nil
+                guard !fired, hypot(g.location.x - start.x, g.location.y - start.y) <= 12 else { return }
+                if let onTap, let i = stop(near: start, frame) { onTap(i) }
+            }
     }
 }
 
@@ -509,13 +549,21 @@ final class TourNavigator: ObservableObject {
 
     var hasPanoramas: Bool { tour.stops.contains { $0.stitched } }
 
-    func open(_ folder: URL) {
+    /// The folder of the tour being viewed, nil until `open`.
+    var openFolder: URL? { folder }
+
+    /// Loads (or reloads) the tour and shows stop `preferred` if it is stitched, else the first stitched stop.
+    func open(_ folder: URL, at preferred: Int? = nil) {
         self.folder = folder
         let loaded = Tour.load(folder) ?? Tour()
         paths = loaded.mapPaths()
         tour = loaded
         current = -1
-        if let first = tour.stops.firstIndex(where: { $0.stitched }) { go(to: first, animated: false) }
+        if let preferred, tour.stops.indices.contains(preferred), tour.stops[preferred].stitched {
+            go(to: preferred, animated: false)
+        } else if let first = tour.stops.firstIndex(where: { $0.stitched }) {
+            go(to: first, animated: false)
+        }
     }
 
     func panoramaURL(_ index: Int) -> URL? {
@@ -576,10 +624,11 @@ final class TourNavigator: ObservableObject {
 private struct LiveTourMap: View {
     @ObservedObject var scene: PanoSceneController
     @ObservedObject var nav: TourNavigator
+    var onLongPress: ((Int) -> Void)? = nil
 
     var body: some View {
         TourMap(points: nav.tour.stops.map { SIMD2($0.position[0], $0.position[2]) }, current: nav.current,
-                me: nil, heading: scene.heading, paths: nav.paths, onTap: { nav.go(to: $0) })
+                me: nil, heading: scene.heading, paths: nav.paths, onTap: { nav.go(to: $0) }, onLongPress: onLongPress)
     }
 }
 
@@ -592,10 +641,65 @@ struct TourDetailView: View {
     @State private var progress = 0.0
     @State private var step = ""
     @State private var showReport = false
+    /// The stop (index) whose Retake / Delete choice is showing, after a long press on the map.
+    @State private var stopActions: Int? = nil
+    /// The stop (index) waiting for the user to confirm its deletion.
+    @State private var deleteStop: Int? = nil
+    @State private var retake: RetakeRequest? = nil
+    @State private var note: String? = nil
+
+    private struct RetakeRequest: Identifiable {
+        var id: Int            // the stop's id
+        var number: Int        // shown to the user (1-based position in the tour)
+    }
 
     private var current: ScanProject { store.projects.first { $0.id == project.id } ?? project }
 
     var body: some View {
+        withStopEditing(viewer)
+    }
+
+    /// The Retake / Delete dialogs and the retake screen, kept out of `viewer` so neither expression gets long.
+    private func withStopEditing<V: View>(_ content: V) -> some View {
+        content
+            .confirmationDialog(stopActions.map { "Stop \($0 + 1)" } ?? "Stop",
+                                isPresented: Binding(get: { stopActions != nil }, set: { if !$0 { stopActions = nil } }),
+                                titleVisibility: .visible, presenting: stopActions) { index in
+                Button("Retake") { requestRetake(index) }
+                if nav.tour.stops.count > 1 {
+                    Button("Delete", role: .destructive) {
+                        // Let this dialog close before the confirmation opens.
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { requestDelete(index) }
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { _ in
+                Text(nav.tour.stops.count > 1 ? "Take this stop's 360 again, or remove it from the tour."
+                                              : "This is the tour's only stop. To remove it, delete the whole tour from the home screen.")
+            }
+            .confirmationDialog(deleteStop.map { "Delete stop \($0 + 1)?" } ?? "Delete stop?",
+                                isPresented: Binding(get: { deleteStop != nil }, set: { if !$0 { deleteStop = nil } }),
+                                titleVisibility: .visible, presenting: deleteStop) { index in
+                Button("Delete stop", role: .destructive) { performDelete(index) }
+                Button("Cancel", role: .cancel) {}
+            } message: { _ in
+                Text("Its photos and panorama are removed for good. The path walked through it is kept, so the stops on either side stay linked.")
+            }
+            .fullScreenCover(item: $retake) { request in
+                TourRetakeView(folder: store.folder(for: project), stopID: request.id, stopNumber: request.number) { replaced in
+                    guard replaced else { return }
+                    let folder = store.folder(for: project)
+                    let tour = Tour.load(folder)
+                    nav.open(folder, at: tour?.stops.firstIndex { $0.id == request.id })
+                    updateSummary(tour)
+                }
+            }
+            .alert("Tour", isPresented: Binding(get: { note != nil }, set: { if !$0 { note = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: { Text(note ?? "") }
+    }
+
+    private var viewer: some View {
         ZStack {
             Color.black.ignoresSafeArea()
             if building {
@@ -603,11 +707,12 @@ struct TourDetailView: View {
             } else if nav.hasPanoramas {
                 PanoSceneView(controller: nav.scene).ignoresSafeArea(edges: .bottom)
                     .overlay(alignment: .topTrailing) {
-                        LiveTourMap(scene: nav.scene, nav: nav).frame(width: 130, height: 130).padding(12)
+                        LiveTourMap(scene: nav.scene, nav: nav, onLongPress: { stopActions = $0 })
+                            .frame(width: 130, height: 130).padding(12)
                     }
                     .overlay(alignment: .bottomLeading) {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("Stop \(nav.current + 1) of \(nav.tour.stops.count)").font(.footnote.weight(.semibold))
+                            stopMenu
                             Text("Push the stick forward to walk, or tap an arrow on the floor").font(.caption2).foregroundStyle(.secondary)
                         }
                         .padding(10).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
@@ -650,7 +755,8 @@ struct TourDetailView: View {
                 .disabled(building)
             }
         }
-        .task { nav.open(store.folder(for: project)) }
+        // Opened once: coming back from a retake must not jump to the first stop.
+        .task { if nav.openFolder == nil { nav.open(store.folder(for: project)) } }
         .onChange(of: useMotion) { _, on in nav.scene.setMotion(on) }
         .onDisappear { nav.scene.stop() }
         .sheet(isPresented: $showReport) {
@@ -663,6 +769,73 @@ struct TourDetailView: View {
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showReport = false } } }
             }
         }
+    }
+
+    /// "Stop N of M" as a menu button, for the stop being viewed (a long press on a small map dot is hard to hit).
+    private var stopMenu: some View {
+        Menu {
+            Button { requestRetake(nav.current) } label: { Label("Retake this stop", systemImage: "camera.rotate") }
+            if nav.tour.stops.count > 1 {
+                Button(role: .destructive) { requestDelete(nav.current) } label: { Label("Delete this stop", systemImage: "trash") }
+            } else {
+                Button {} label: { Label("Only stop: delete the tour from the home screen", systemImage: "trash.slash") }
+                    .disabled(true)
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Text("Stop \(nav.current + 1) of \(nav.tour.stops.count)").font(.footnote.weight(.semibold))
+                Image(systemName: "ellipsis.circle").font(.footnote.weight(.semibold))
+            }
+            .foregroundStyle(.primary)
+        }
+        .accessibilityLabel("Stop \(nav.current + 1) of \(nav.tour.stops.count), retake or delete")
+    }
+
+    private func requestRetake(_ index: Int) {
+        guard nav.tour.stops.indices.contains(index) else { return }
+        retake = RetakeRequest(id: nav.tour.stops[index].id, number: index + 1)
+    }
+
+    private func requestDelete(_ index: Int) {
+        guard nav.tour.stops.indices.contains(index) else { return }
+        guard nav.tour.stops.count > 1 else {
+            note = "This is the tour's only stop. To remove it, delete the whole tour from the home screen."
+            return
+        }
+        deleteStop = index
+    }
+
+    /// Deletes the stop at `index` and moves the view to a linked neighbour (or the first stop) if it was showing.
+    private func performDelete(_ index: Int) {
+        let before = nav.tour
+        guard before.stops.indices.contains(index) else { return }
+        let folder = store.folder(for: project)
+        let id = before.stops[index].id
+        // Where to look afterwards, by stop id (indices shift when a stop is removed).
+        var keepID: Int?
+        if index == nav.current {
+            keepID = before.links(of: index).first.map { before.stops[$0].id }
+        } else if before.stops.indices.contains(nav.current) {
+            keepID = before.stops[nav.current].id
+        }
+        let wasFirstStitched = before.stops.firstIndex { $0.stitched } == index
+        do {
+            let after = try TourEditor.deleteStop(id, folder: folder)
+            nav.open(folder, at: keepID.flatMap { k in after.stops.firstIndex { $0.id == k } })
+            updateSummary(after)
+            if wasFirstStitched { Task { await TourEditor.refreshThumbnail(folder: folder) } }
+        } catch {
+            note = "Couldn't delete the stop: \(error.localizedDescription)"
+        }
+    }
+
+    private func updateSummary(_ tour: Tour?) {
+        guard let tour else { return }
+        let stitched = tour.stops.filter { $0.stitched }.count
+        let missing = tour.stops.count - stitched
+        var p = current
+        p.summary = missing == 0 ? "Tour · \(stitched) stops" : "Tour · \(stitched) stops (\(missing) not stitched)"
+        store.save(p)
     }
 
     private func stitch(force: Bool) async {

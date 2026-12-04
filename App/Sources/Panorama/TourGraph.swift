@@ -145,4 +145,93 @@ enum TourGraph {
         }
         return out
     }
+
+    // MARK: Deleting a stop
+
+    /// The legs left after stop `id` is deleted. Here `from` and `to` are stop IDS (as stored in tour.json), not
+    /// indices, so the other stops keep their ids and folders.
+    ///
+    /// Every leg that touches the deleted stop is turned to point at it; each pair of such legs becomes one leg
+    /// from one neighbour to the other whose points are the first leg's walk into the stop followed by the second
+    /// leg's walk out of it. So for a chain P → X → N, deleting X leaves one leg P → N along the path actually
+    /// walked through X, and the link rules keep following where the person walked. A leg with no partner (X was
+    /// the first or last stop) is dropped. The joined legs take the place of the first leg that touched X; the
+    /// other legs keep their order.
+    static func removeStop(_ id: Int, legs: [Leg]) -> [Leg] {
+        var touching: [(other: Int, inward: [SIMD3<Float>])] = []
+        var firstSlot = -1
+        var kept: [Leg] = []
+        for leg in legs {
+            let intoStop = leg.to == id
+            let outOfStop = leg.from == id
+            if !intoStop && !outOfStop {
+                kept.append(leg)
+                continue
+            }
+            if firstSlot < 0 { firstSlot = kept.count }
+            if intoStop && outOfStop { continue }            // a leg from the stop to itself: nothing to keep
+            if intoStop {
+                touching.append((other: leg.from, inward: leg.points))
+            } else {
+                touching.append((other: leg.to, inward: Array(leg.points.reversed())))
+            }
+        }
+        guard firstSlot >= 0 else { return legs }
+        var joined: [Leg] = []
+        if touching.count > 1 {
+            for a in 0..<(touching.count - 1) {
+                for b in (a + 1)..<touching.count {
+                    let start = touching[a]
+                    let end = touching[b]
+                    if start.other == end.other { continue }
+                    // start.inward ends at the deleted stop; end.inward reversed starts there (drop the repeat).
+                    var points: [SIMD3<Float>] = start.inward
+                    let outward: [SIMD3<Float>] = Array(end.inward.reversed())
+                    points.append(contentsOf: points.isEmpty ? outward : Array(outward.dropFirst()))
+                    joined.append(Leg(from: start.other, to: end.other, points: points))
+                }
+            }
+        }
+        kept.insert(contentsOf: joined, at: firstSlot)
+        return kept
+    }
+
+    // MARK: Heading of a retaken stop
+    //
+    // Conventions (read from the code):
+    // - A heading is atan2(x, -z) of a horizontal direction: 0 is ARKit's -z, growing toward +x. The capture model
+    //   (`cameraHeading`), the stitcher (longitude of a column) and the viewer (`heading`) all use it.
+    // - A tour stop is stitched with centreYaw 0, so the panorama's column at longitude L shows what lay at
+    //   heading L in the session it was captured in (its middle shows heading 0).
+    // - The viewer turns the panorama sphere by `rotation` about y (SceneKit eulerAngles.y, the usual right-handed
+    //   turn). That carries a direction at heading h to heading h - rotation. So what was at session heading L is
+    //   drawn at tour heading L - rotation; the floor arrows are placed in tour coordinates and are not turned.
+    //   (At finish, `rotation` is the yaw ARKit later gave the anchor left at the stop: same convention.)
+    //
+    // Retake: the old panorama's middle (session heading 0) is at tour heading -oldRotation. The person faces the
+    // way the middle of the old panorama looks and starts; the new session's heading then is `faced`. For the
+    // new panorama that direction must land on the same tour heading:
+    //     faced - newRotation = -oldRotation   so   newRotation = faced + oldRotation.
+    // The error in the result is exactly how far the person was from facing the old middle (by eye, typically a
+    // few degrees, maybe 5 to 10 with a plain wall in view), plus ARKit's yaw drift during the retake (small).
+
+    /// The tour heading at which the viewer draws what lay at `panoramaHeading` in the panorama's own session.
+    static func tourHeading(panoramaHeading: Float, rotation: Float) -> Float {
+        wrap(panoramaHeading - rotation)
+    }
+
+    /// `rotation` for a retaken stop whose capture started facing `faced` (new session's heading) while the
+    /// person matched the middle of the old panorama, whose rotation was `oldRotation`.
+    static func retakeRotation(oldRotation: Float, faced: Float) -> Float {
+        wrap(faced + oldRotation)
+    }
+
+    /// An angle in -pi...pi.
+    static func wrap(_ angle: Float) -> Float {
+        var a = angle
+        let full = 2 * Float.pi
+        while a > Float.pi { a -= full }
+        while a < -Float.pi { a += full }
+        return a
+    }
 }

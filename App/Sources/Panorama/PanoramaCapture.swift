@@ -149,6 +149,16 @@ final class PanoramaCaptureModel: NSObject, ObservableObject, ARSessionDelegate 
         return out
     }
 
+    /// Which way the phone points now, as a heading (radians, atan2(x, -z): 0 is this session's -z, the
+    /// stitcher's convention). Nil while tracking isn't normal or when the phone points steeply up or down.
+    func currentHeading() -> Double? {
+        guard let frame = arView.session.currentFrame, case .normal = frame.camera.trackingState else { return nil }
+        let t = frame.camera.transform
+        let forward = SIMD3<Float>(-t.columns.2.x, -t.columns.2.y, -t.columns.2.z)
+        guard abs(forward.y) < 0.85 else { return nil }
+        return atan2(Double(forward.x), Double(-forward.z))
+    }
+
     private func removeDots() {
         if let anchor { arView.scene.removeAnchor(anchor) }
         anchor = nil
