@@ -101,11 +101,16 @@ final class PanoramaCaptureModel: NSObject, ObservableObject, ARSessionDelegate 
 
     // MARK: Tours: several stops in one tracked session
 
-    /// Starts tracking without capturing anything yet (the user walks to the first spot).
-    func startIdle() {
+    /// Starts tracking without capturing anything yet (the user walks to the first spot). With `worldMap` (plan B5,
+    /// adding stops to a tour) ARKit first tries to find its place in that map: tracking reports "relocalizing"
+    /// (`sawRelocalizing`) until it does, then normal, in the map's coordinates.
+    func startIdle(worldMap: ARWorldMap? = nil) {
         capturing = false
-        runSession()
+        runSession(worldMap: worldMap)
     }
+
+    /// Plan B5: true once ARKit reported "relocalizing" since the session last started. Main thread.
+    private(set) var sawRelocalizing = false
 
     /// Starts a new 360 at the spot where the phone is now.
     func beginStop(folder: URL, targets: [Target]) {
@@ -201,11 +206,13 @@ final class PanoramaCaptureModel: NSObject, ObservableObject, ARSessionDelegate 
         runSession()
     }
 
-    private func runSession() {
+    private func runSession(worldMap: ARWorldMap? = nil) {
         let config = ARWorldTrackingConfiguration()
         if let format = ARWorldTrackingConfiguration.recommendedVideoFormatForHighResolutionFrameCapturing {
             config.videoFormat = format
         }
+        config.initialWorldMap = worldMap
+        sawRelocalizing = false
         arView.session.delegate = self
         arView.session.run(config, options: [.resetTracking, .removeExistingAnchors])
     }
@@ -358,6 +365,10 @@ final class PanoramaCaptureModel: NSObject, ObservableObject, ARSessionDelegate 
             alignedSince = nil
             if hold != 0 { hold = 0 }
         }
+    }
+
+    func session(_ session: ARSession, cameraDidChangeTrackingState camera: ARCamera) {
+        if case .limited(.relocalizing) = camera.trackingState { sawRelocalizing = true }
     }
 
     func session(_ session: ARSession, didFailWithError error: Error) {

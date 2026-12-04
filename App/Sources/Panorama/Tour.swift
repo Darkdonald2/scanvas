@@ -87,6 +87,11 @@ struct Tour: Codable {
     static let floorsKey = "tourFloors"
     static var floorsOn: Bool { UserDefaults.standard.object(forKey: floorsKey) as? Bool ?? true }
 
+    /// Settings switch (plan B5): save ARKit's world map at the end of a tour capture and use it to find the place
+    /// again when adding stops (on by default). Off, adding stops always uses "I'm here".
+    static let worldMapKey = "tourWorldMap"
+    static var worldMapOn: Bool { UserDefaults.standard.object(forKey: worldMapKey) as? Bool ?? true }
+
     /// The floor of every stop (same order as `stops`), worked out from their heights (`TourGraph.floors`). Never
     /// stored, so it stays right after a stop is deleted or retaken. All 0 with the setting off.
     func floors() -> [Int] {
@@ -404,7 +409,38 @@ struct TourMap: View {
 // MARK: - Capture
 
 struct TourCaptureView: View {
-    private enum Phase { case walking, capturing, building }
+    /// `finding` and `locating` only when adding stops to an existing tour (plan B5).
+    private enum Phase { case finding, locating, walking, capturing, building }
+
+    /// Plan B5: adding stops to an existing tour. `stopID` is the stop offered first for "I'm here" (the one being
+    /// viewed); the person can pick another.
+    struct Extend {
+        var stopID: Int?
+    }
+
+    /// The existing stop the person stood on for "I'm here", in the new session's coordinates. An ARKit anchor is
+    /// left there, so ARKit's later corrections to the session move it with the new stops (see `finish`).
+    private struct Reference {
+        var stopID: Int
+        var raw: SIMD3<Float>
+        var faced: Float
+        var anchor: UUID
+    }
+
+    /// A leg walked in this session, kept in the session's coordinates until `finish` (`index` is its place in
+    /// `tour.legs`, which meanwhile holds it converted to tour coordinates).
+    private struct RawLeg {
+        var index: Int
+        var from: Int
+        var to: Int
+        var points: [SIMD3<Float>]
+    }
+
+    /// Lines and their floors for the live map.
+    private struct MapPaths {
+        var lines: [[SIMD2<Float>]] = []
+        var floors: [SIMD2<Int>] = []
+    }
 
     @EnvironmentObject private var store: ProjectStore
     @Environment(\.dismiss) private var dismiss
@@ -418,19 +454,42 @@ struct TourCaptureView: View {
     @State private var step = "Stitching"
     @State private var confirmCancel = false
     @State private var ending = false
+    /// Set while finish() saves the world map, before stitching starts.
+    @State private var saving = false
+    /// Session coordinates → tour coordinates. Identity for a new tour (the session's coordinates are the tour's).
+    @State private var align = TourGraph.Alignment.identity
+    /// Plan B5: the stops the tour had before this session (never moved), and the tour as it was (put back on cancel).
+    @State private var existingIDs: Set<Int> = []
+    @State private var original: Tour? = nil
+    /// Where each stop taken in this session was taken, in the session's own coordinates.
+    @State private var rawPositions: [Int: SIMD3<Float>] = [:]
+    @State private var rawLegs: [RawLeg] = []
+    @State private var lastNewID: Int? = nil
+    @State private var reference: Reference? = nil
+    /// The stop picked for "I'm here", its panorama's middle, and whether that finished loading.
+    @State private var refID: Int? = nil
+    @State private var refImage: UIImage? = nil
+    @State private var refLoaded = false
+    /// True when ARKit found its place in the saved world map (no "I'm here" was needed).
+    @State private var relocalised = false
+    @State private var findToken: UUID? = nil
     /// Kept as state: the screen that presents this one makes a new project value (with a new id) every time
     /// it redraws, and this capture must stay with the one it started with.
     @State private var project: ScanProject
+    private let extend: Extend?
     var onSaved: (ScanProject) -> Void
 
-    init(project: ScanProject, onSaved: @escaping (ScanProject) -> Void) {
+    init(project: ScanProject, extending: Extend? = nil, onSaved: @escaping (ScanProject) -> Void) {
         _project = State(initialValue: project)
+        self.extend = extending
         self.onSaved = onSaved
         let stops = ProjectStore.folder(for: project.id).appendingPathComponent(ProjectFile.tourStops, isDirectory: true)
         _model = StateObject(wrappedValue: PanoramaCaptureModel(folder: stops))
     }
 
     private var folder: URL { store.folder(for: project) }
+    private var adding: Bool { extend != nil }
+    private var newCount: Int { rawPositions.count }
 
     var body: some View {
         ZStack {
@@ -440,16 +499,18 @@ struct TourCaptureView: View {
             } else {
                 PanoARContainer(arView: model.arView).ignoresSafeArea()
                 if phase == .capturing { PanoGuide.Reticle(model: model) }
+                if phase == .locating { TourFacingCard.crosshair }
                 VStack(spacing: 10) {
                     HStack {
                         if phase == .capturing {
                             Button("Discard spot") { discardStop() }.buttonStyle(.bordered).tint(.white)
                         } else {
-                            Button("Cancel") { if tour.stops.isEmpty { cancel() } else { confirmCancel = true } }
+                            Button("Cancel") { askCancel() }
                                 .buttonStyle(.bordered).tint(.white)
+                                .disabled(saving)
                         }
                         Spacer()
-                        Text(phase == .capturing ? "\(model.shotsTaken) of \(model.targets.count)" : "\(tour.stops.count) stops")
+                        Text(counter)
                             .font(.footnote.weight(.semibold).monospacedDigit())
                             .padding(.horizontal, 10).padding(.vertical, 6)
                             .background(.ultraThinMaterial, in: Capsule())
@@ -466,7 +527,10 @@ struct TourCaptureView: View {
                     if phase == .capturing {
                         HStack { SpotGuide(model: model); Spacer() }.padding(.horizontal)
                     }
-                    if phase == .walking && !tour.stops.isEmpty {
+                    if phase == .locating {
+                        locatingCard.padding(.horizontal)
+                    }
+                    if phase != .capturing && !tour.stops.isEmpty {
                         HStack {
                             liveMap.frame(width: 130, height: 130)
                             Spacer()
@@ -479,24 +543,29 @@ struct TourCaptureView: View {
             }
         }
         .onAppear {
+            UIApplication.shared.isIdleTimerDisabled = true
+            if adding {
+                startAdding()
+                return
+            }
             // Saved straight away, so the stops already taken are kept even if the app is closed part-way.
             var p = project
             p.summary = "Tour · not finished"
             store.save(p)
             try? FileManager.default.createDirectory(at: folder.appendingPathComponent(ProjectFile.tourStops, isDirectory: true),
                                                      withIntermediateDirectories: true)
-            UIApplication.shared.isIdleTimerDisabled = true
             model.startIdle()
         }
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false
+            findToken = nil
             model.stop()
         }
         .onChange(of: model.allDone) { _, done in
             if done && phase == .capturing { DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { endStop() } }
         }
-        .confirmationDialog("Discard this tour and its \(tour.stops.count) stops?", isPresented: $confirmCancel, titleVisibility: .visible) {
-            Button("Discard tour", role: .destructive) { cancel() }
+        .confirmationDialog(cancelQuestion, isPresented: $confirmCancel, titleVisibility: .visible) {
+            Button(adding ? "Discard new stops" : "Discard tour", role: .destructive) { cancel() }
             Button("Keep capturing", role: .cancel) {}
         }
         .alert("Tour", isPresented: Binding(get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } })) {
@@ -504,47 +573,110 @@ struct TourCaptureView: View {
         } message: { Text(model.errorMessage ?? "") }
     }
 
-    /// The live map, one floor at a time: the floor of the stop nearest the phone in height.
+    private var counter: String {
+        if phase == .capturing { return "\(model.shotsTaken) of \(model.targets.count)" }
+        if adding { return "\(tour.stops.count) stops · \(newCount) new" }
+        return "\(tour.stops.count) stops"
+    }
+
+    private var cancelQuestion: String {
+        adding ? "Discard the \(newCount) new stops? The tour goes back to how it was." : "Discard this tour and its \(tour.stops.count) stops?"
+    }
+
+    /// The live map: the tour in tour coordinates, the phone converted into them, one floor at a time.
     private var liveMap: some View {
         let floors = tour.floors()
         let heights: [Float] = tour.stops.map { $0.point.y }
-        let phone: SIMD3<Float> = model.cameraPosition
-        let shownFloor = TourGraph.floor(ofHeight: phone.y, heights: heights, floors: floors)
-        let lines = livePaths
-        var ends: [SIMD2<Int>] = tour.pathFloors(floors)
-        if lines.count > ends.count, let first = model.walkedPath.first {
-            // The leg being walked: from the last stop to the phone.
-            let a = TourGraph.floor(ofHeight: first.y, heights: heights, floors: floors)
-            ends.append(SIMD2<Int>(a, shownFloor))
-        }
+        let phone: SIMD3<Float> = align.apply(model.cameraPosition)
+        let walking = phase == .walking
+        let refIndex: Int? = refID.flatMap { id in tour.stops.firstIndex { $0.id == id } }
+        let shownFloor: Int = walking ? TourGraph.floor(ofHeight: phone.y, heights: heights, floors: floors)
+                                      : (refIndex.map { floors[$0] } ?? 0)
+        let heading: Double? = walking ? Double(align.tourHeading(sessionHeading: Float(model.cameraHeading))) : nil
+        let paths = livePaths(floors: floors, heights: heights)
         let points: [SIMD2<Float>] = tour.stops.map { SIMD2<Float>($0.position[0], $0.position[2]) }
-        return TourMap(points: points, current: nil, me: SIMD2<Float>(phone.x, phone.z), heading: model.cameraHeading,
-                       paths: lines, floors: floors, pathFloors: ends, floor: shownFloor)
+        let me: SIMD2<Float>? = walking ? SIMD2<Float>(phone.x, phone.z) : nil
+        var tap: ((Int) -> Void)? = nil
+        if phase == .locating { tap = { i in chooseReference(i) } }
+        return TourMap(points: points, current: phase == .locating ? refIndex : nil, me: me, heading: heading,
+                       paths: paths.lines, floors: floors, pathFloors: paths.floors, floor: shownFloor, onTap: tap)
     }
 
-    /// The legs walked so far plus the one being walked now (from the last stop to the phone).
-    private var livePaths: [[SIMD2<Float>]] {
-        var out = tour.mapPaths()
+    /// The legs walked so far plus the one being walked now (from the last stop to the phone), in tour coordinates.
+    private func livePaths(floors: [Int], heights: [Float]) -> MapPaths {
+        var out = MapPaths(lines: tour.mapPaths(), floors: tour.pathFloors(floors))
         let walked = model.walkedPath
-        if !walked.isEmpty {
-            var line: [SIMD2<Float>] = walked.map { SIMD2<Float>($0.x, $0.z) }
-            line.append(SIMD2<Float>(model.cameraPosition.x, model.cameraPosition.z))
-            out.append(line)
+        guard phase == .walking, !walked.isEmpty else { return out }
+        let phone: SIMD3<Float> = align.apply(model.cameraPosition)
+        var line: [SIMD2<Float>] = walked.map { q -> SIMD2<Float> in
+            let t: SIMD3<Float> = align.apply(q)
+            return SIMD2<Float>(t.x, t.z)
         }
+        line.append(SIMD2<Float>(phone.x, phone.z))
+        let start: SIMD3<Float> = align.apply(walked[0])
+        let a = TourGraph.floor(ofHeight: start.y, heights: heights, floors: floors)
+        let b = TourGraph.floor(ofHeight: phone.y, heights: heights, floors: floors)
+        out.lines.append(line)
+        out.floors.append(SIMD2<Int>(a, b))
         return out
     }
 
     private var warning: Bool {
-        let usual: Bool = phase == .capturing ? (model.moved || model.tooFast) : !model.tracking
+        let usual: Bool = phase == .capturing ? (model.moved || model.tooFast) : (!model.tracking && phase != .finding)
         return usual || PanoGuide.dark(model)
     }
 
     private var message: String {
         if phase == .capturing { return PanoGuide.message(model) }
+        if saving { return "Finishing…" }
         if PanoGuide.dark(model) { return PanoGuide.darkMessage }
+        if phase == .finding {
+            return "Looking for where you were when this tour was captured. Point the phone at a part of it you captured before."
+        }
         if !model.tracking { return "Move the phone around a little so it can work out where it is" }
+        if phase == .locating { return locatingMessage }
+        if adding && newCount == 0 {
+            if relocalised {
+                return "Found where you are from the last capture. Check the ring on the map is where you stand, then walk to the first new spot and capture."
+            }
+            return "Walk to the first new spot, then capture. The way you walk from the stop you stood on links the new stops to the tour."
+        }
         if tour.stops.isEmpty { return "Stand where you want the first 360, then tap Capture 360 here" }
         return "Walk to the next spot, then capture again. A stop every few steps, and one in each doorway, makes the tour easy to walk through."
+    }
+
+    private var refNumber: Int {
+        guard let refID, let i = tour.stops.firstIndex(where: { $0.id == refID }) else { return 0 }
+        return i + 1
+    }
+
+    private var locatingMessage: String {
+        if refImage == nil && refLoaded {
+            return "Stand exactly where stop \(refNumber) was taken, facing the way you faced the first time, then tap I'm here."
+        }
+        return "Stand exactly where stop \(refNumber) was taken and point the phone so the cross sits on the same thing as the cross in the picture. Then tap I'm here."
+    }
+
+    /// The facing step (shared with Retake), with a choice of stop.
+    private var locatingCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Menu {
+                ForEach(Array(tour.stops.enumerated()), id: \.element.id) { item in
+                    Button("Stop \(item.offset + 1)") { chooseReference(item.offset) }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Text("Stand on stop \(refNumber)")
+                    Image(systemName: "chevron.up.chevron.down")
+                }
+                .font(.footnote.weight(.semibold))
+                .padding(.horizontal, 10).padding(.vertical, 6)
+                .background(.ultraThinMaterial, in: Capsule())
+            }
+            TourFacingCard(image: refImage, loaded: refLoaded, title: "Face this way",
+                           detail: "Hold the phone where you held it for that stop's 360. Where you stand and which way you face fix where every new stop goes.",
+                           note: "Accuracy depends on this: standing 20 cm off the old spot moves the new stops 20 cm, and facing a little to one side turns them around it.")
+        }
     }
 
     @ViewBuilder private var controls: some View {
@@ -552,6 +684,16 @@ struct TourCaptureView: View {
             Button { endStop() } label: { Label("Done with this spot", systemImage: "checkmark.circle.fill").frame(maxWidth: 240) }
                 .buttonStyle(.borderedProminent).controlSize(.large)
                 .disabled(model.shotsTaken < 8 || ending)
+        } else if phase == .finding {
+            VStack(spacing: 12) {
+                ProgressView().tint(.white)
+                Button { placeByHand(resetSession: true) } label: { Text("Place me by hand instead").frame(maxWidth: 240) }
+                    .buttonStyle(.bordered).tint(.white).controlSize(.large)
+            }
+        } else if phase == .locating {
+            Button { iAmHere() } label: { Label("I'm here", systemImage: "mappin.and.ellipse").frame(maxWidth: 240) }
+                .buttonStyle(.borderedProminent).controlSize(.large)
+                .disabled(!model.tracking || refID == nil)
         } else {
             VStack(spacing: 12) {
                 Picker("Photos per stop", selection: $quick) {
@@ -561,10 +703,14 @@ struct TourCaptureView: View {
                 .pickerStyle(.segmented).frame(maxWidth: 320)
                 Button { beginStop() } label: { Label("Capture 360 here", systemImage: "camera.fill").frame(maxWidth: 240) }
                     .buttonStyle(.borderedProminent).controlSize(.large)
-                    .disabled(!model.tracking)
-                Button { finish() } label: { Label("Finish tour", systemImage: "flag.checkered").frame(maxWidth: 240) }
+                    .disabled(!model.tracking || saving)
+                Button { finish() } label: { Label(adding ? "Finish adding" : "Finish tour", systemImage: "flag.checkered").frame(maxWidth: 240) }
                     .buttonStyle(.bordered).tint(.white).controlSize(.large)
-                    .disabled(tour.stops.isEmpty)
+                    .disabled((adding ? newCount == 0 : tour.stops.isEmpty) || saving)
+                if adding && relocalised && newCount == 0 {
+                    Button("Wrong place? Use I'm here instead") { placeByHand(resetSession: false) }
+                        .font(.footnote).tint(.white)
+                }
             }
             .padding(.horizontal)
         }
@@ -573,6 +719,127 @@ struct TourCaptureView: View {
     private func stopFolder(_ id: Int) -> URL {
         folder.appendingPathComponent(String(format: "%@/%02d", ProjectFile.tourStops, id), isDirectory: true)
     }
+
+    // MARK: Adding to an existing tour (plan B5)
+
+    private func startAdding() {
+        guard let loaded = Tour.load(folder), !loaded.stops.isEmpty else {
+            model.errorMessage = "The tour file couldn't be read, so no stops can be added. Tap Cancel."
+            phase = .locating
+            return
+        }
+        tour = loaded
+        original = loaded
+        existingIDs = Set(loaded.stops.map { $0.id })
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.appendingPathComponent(ProjectFile.tourStops).path)) ?? []
+        nextID = TourGraph.nextStopID(ids: loaded.stops.map { $0.id }, folderNames: names)
+        let wanted: TourStop? = loaded.stops.first { $0.id == extend?.stopID && $0.stitched }
+        let anyStitched: TourStop? = loaded.stops.first { $0.stitched }
+        refID = (wanted ?? anyStitched ?? loaded.stops[0]).id
+        loadReference()
+        if Tour.worldMapOn, let saved = TourWorldMap.load(folder: folder) {
+            // The map's coordinates relate to the tour's by the alignment saved with it (identity for a map saved
+            // at the end of the tour's first capture).
+            align = saved.alignment
+            phase = .finding
+            model.startIdle(worldMap: saved.map)
+            watchRelocalisation()
+        } else {
+            phase = .locating
+            model.startIdle()
+        }
+    }
+
+    /// Waits up to 10 s for ARKit to place itself in the saved world map. It reports "relocalizing" until it has,
+    /// then normal tracking; normal tracking after "relocalizing" means the session now uses the map's coordinates.
+    /// Otherwise the person places themselves by hand.
+    private func watchRelocalisation() {
+        let token = UUID()
+        findToken = token
+        Task { @MainActor in
+            for _ in 0..<40 {
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                guard findToken == token, phase == .finding else { return }
+                if model.sawRelocalizing && model.tracking {
+                    relocalisedHere()
+                    return
+                }
+            }
+            guard findToken == token, phase == .finding else { return }
+            placeByHand(resetSession: true)
+        }
+    }
+
+    private func relocalisedHere() {
+        findToken = nil
+        relocalised = true
+        reference = nil
+        if let frame = model.arView.session.currentFrame {
+            let t = frame.camera.transform
+            model.restartPath(at: SIMD3<Float>(t.columns.3.x, t.columns.3.y, t.columns.3.z))
+        }
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        phase = .walking
+    }
+
+    /// The manual way. `resetSession`: start a fresh session (one still trying to relocalise never tracks normally).
+    private func placeByHand(resetSession: Bool) {
+        findToken = nil
+        relocalised = false
+        if resetSession {
+            align = .identity
+            model.startIdle()
+        }
+        phase = .locating
+    }
+
+    private func chooseReference(_ index: Int) {
+        guard tour.stops.indices.contains(index) else { return }
+        let id = tour.stops[index].id
+        guard id != refID else { return }
+        refID = id
+        loadReference()
+    }
+
+    private func loadReference() {
+        guard let id = refID else { return }
+        refImage = nil
+        refLoaded = false
+        let url = stopFolder(id).appendingPathComponent(TourStop.panoramaName)
+        Task.detached(priority: .userInitiated) {
+            let image = TourEditor.centreView(of: url)
+            await MainActor.run {
+                guard refID == id else { return }
+                refImage = image
+                refLoaded = true
+            }
+        }
+    }
+
+    /// "I'm here": the phone is where stop `refID`'s phone was, facing the middle of its panorama. That fixes the
+    /// session → tour alignment (`TourGraph.alignment`).
+    private func iAmHere() {
+        guard let id = refID, let stop = tour.stops.first(where: { $0.id == id }) else { return }
+        guard let frame = model.arView.session.currentFrame, case .normal = frame.camera.trackingState,
+              let heading = model.currentHeading() else {
+            model.errorMessage = "Hold the phone upright, pointing at the view in the picture, then tap I'm here."
+            return
+        }
+        let t = frame.camera.transform
+        let phone = SIMD3<Float>(t.columns.3.x, t.columns.3.y, t.columns.3.z)
+        let faced = Float(heading)
+        align = TourGraph.alignment(stopPosition: stop.point, stopRotation: stop.rotation, phonePosition: phone, faced: faced)
+        var m = matrix_identity_float4x4
+        m.columns.3 = SIMD4<Float>(phone.x, phone.y, phone.z, 1)
+        let anchor = ARAnchor(name: "scanvas-stop", transform: m)
+        model.arView.session.add(anchor: anchor)
+        reference = Reference(stopID: id, raw: phone, faced: faced, anchor: anchor.identifier)
+        model.restartPath(at: phone)
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        phase = .walking
+    }
+
+    // MARK: Stops
 
     private func beginStop() {
         currentID = nextID
@@ -590,19 +857,16 @@ struct TourCaptureView: View {
             for _ in 0..<50 where model.isSaving { try? await Task.sleep(nanoseconds: 100_000_000) }
             let photos = model.savedShots
             if photos >= 4, let end = model.endStop() {
-                let here: SIMD3<Float> = end.position
-                if let previous = tour.stops.last {
-                    // The path walked from the previous stop to this one (stops discarded on the way are skipped).
-                    var walked = model.takePath()
-                    if walked.isEmpty { walked = [previous.point] }
-                    walked.append(here)
-                    var legs = tour.legs ?? []
-                    legs.append(TourLeg(from: previous.id, to: currentID, points: Tour.arrays(walked)))
-                    tour.legs = legs
-                }
-                tour.stops.append(TourStop(id: currentID, position: [here.x, here.y, here.z],
+                // Kept in session coordinates (`rawPositions`, `rawLegs`) and saved converted to tour coordinates.
+                let raw: SIMD3<Float> = end.position
+                let here: SIMD3<Float> = align.apply(raw)
+                addLeg(to: currentID, raw: raw, here: here)
+                let rotation = align.tourRotation(sessionRotation: 0)
+                tour.stops.append(TourStop(id: currentID, position: [here.x, here.y, here.z], rotation: rotation,
                                            anchor: end.anchor.uuidString, photos: photos))
-                model.restartPath(at: here)
+                rawPositions[currentID] = raw
+                lastNewID = currentID
+                model.restartPath(at: raw)
                 tour.save(folder)
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
             } else {
@@ -614,6 +878,46 @@ struct TourCaptureView: View {
         }
     }
 
+    /// Records the leg walked to the stop just taken (`raw`: its session position; `here`: in tour coordinates).
+    private func addLeg(to id: Int, raw: SIMD3<Float>, here: SIMD3<Float>) {
+        var walked = model.takePath()
+        let from: Int
+        var points: [SIMD3<Float>]
+        if let previous = lastNewID, let previousRaw = rawPositions[previous] {
+            // The path walked from the previous stop to this one (stops discarded on the way are skipped).
+            if walked.isEmpty { walked = [previousRaw] }
+            from = previous
+            points = walked
+        } else {
+            // The first stop of this session. A new tour has nothing before it. When adding, the leg starts at the
+            // last existing stop the walk passed: normally the one stood on for "I'm here" (the path's first point).
+            guard !existingIDs.isEmpty, !walked.isEmpty else { return }
+            let existing: [TourStop] = tour.stops.filter { existingIDs.contains($0.id) }
+            let tourPath: [SIMD3<Float>] = walked.map { align.apply($0) }
+            guard let passed = TourGraph.lastStopPassed(path: tourPath, stops: existing.map { $0.point }) else { return }
+            let start = existing[passed.stop]
+            from = start.id
+            points = [align.inverse().apply(start.point)]
+            points.append(contentsOf: walked[passed.at...])
+        }
+        points.append(raw)
+        var legs = tour.legs ?? []
+        rawLegs.append(RawLeg(index: legs.count, from: from, to: id, points: points))
+        let startPoint: SIMD3<Float>? = tour.stops.first { $0.id == from }?.point
+        let placed = tourPoints(points, with: align, from: startPoint, to: here)
+        legs.append(TourLeg(from: from, to: id, points: Tour.arrays(placed)))
+        tour.legs = legs
+    }
+
+    /// Session points in tour coordinates, with the ends put exactly on the two stops.
+    private func tourPoints(_ raw: [SIMD3<Float>], with a: TourGraph.Alignment, from start: SIMD3<Float>?, to end: SIMD3<Float>?) -> [SIMD3<Float>] {
+        var out: [SIMD3<Float>] = raw.map { a.apply($0) }
+        guard !out.isEmpty else { return out }
+        if let start { out[0] = start }
+        if let end { out[out.count - 1] = end }
+        return out
+    }
+
     private func discardStop() {
         guard !ending else { return }
         _ = model.endStop()
@@ -622,53 +926,111 @@ struct TourCaptureView: View {
     }
 
     private func finish() {
+        guard !saving, phase == .walking else { return }
         // ARKit may have corrected its map since the early stops were taken; the anchors left there moved with it.
+        // Corrections are applied in the session's coordinates first, then everything is turned into the tour's.
+        // Stops that were in the tour before this session are never moved.
         let anchors = model.anchorTransforms()
-        var before: [Int: SIMD3<Float>] = [:]
-        for stop in tour.stops { before[stop.id] = stop.point }
-        for i in tour.stops.indices {
-            guard let key = tour.stops[i].anchor, let id = UUID(uuidString: key), let m = anchors[id] else { continue }
-            tour.stops[i].position = [m.columns.3.x, m.columns.3.y, m.columns.3.z]
-            tour.stops[i].rotation = atan2(-m.columns.0.z, m.columns.0.x)
+        var final = align
+        var raws: [Int: SIMD3<Float>] = rawPositions
+        var corrected: [Int: SIMD3<Float>] = [:]
+        if let ref = reference, let m = anchors[ref.anchor], let stop = tour.stops.first(where: { $0.id == ref.stopID }) {
+            // The "I'm here" spot moved with ARKit's corrections too: align from where it is now. Its anchor's turn
+            // phi turns the direction faced the same way (session heading h is now h - phi).
+            let moved = SIMD3<Float>(m.columns.3.x, m.columns.3.y, m.columns.3.z)
+            let phi = atan2(-m.columns.0.z, m.columns.0.x)
+            let faced = TourGraph.wrap(ref.faced - phi)
+            final = TourGraph.alignment(stopPosition: stop.point, stopRotation: stop.rotation, phonePosition: moved, faced: faced)
+            raws[ref.stopID] = ref.raw
+            corrected[ref.stopID] = moved
         }
-        correctLegs(before: before)
+        for i in tour.stops.indices {
+            let id = tour.stops[i].id
+            guard !existingIDs.contains(id), let raw = rawPositions[id] else { continue }
+            var p: SIMD3<Float> = raw
+            var phi: Float = 0
+            if let key = tour.stops[i].anchor, let uuid = UUID(uuidString: key), let m = anchors[uuid] {
+                p = SIMD3<Float>(m.columns.3.x, m.columns.3.y, m.columns.3.z)
+                phi = atan2(-m.columns.0.z, m.columns.0.x)
+            }
+            corrected[id] = p
+            let q: SIMD3<Float> = final.apply(p)
+            tour.stops[i].position = [q.x, q.y, q.z]
+            tour.stops[i].rotation = final.tourRotation(sessionRotation: phi)
+        }
+        correctLegs(raw: raws, corrected: corrected, alignment: final)
+        align = final
         tour.save(folder)
-        model.stop()
-        phase = .building
-        step = "Stitching"
+        saving = true
+        let mapAlignment = final
         Task { @MainActor in
+            // Plan B5: the world map, taken while the session still runs. It never holds up or fails the tour.
+            var mapNote = ""
+            if Tour.worldMapOn {
+                step = "Saving the map for adding stops later"
+                mapNote = await TourWorldMap.save(from: model.arView.session, alignment: mapAlignment, folder: folder)
+            }
+            model.stop()
+            phase = .building
+            step = "Stitching"
             let outcome = await TourBuilder.stitchAll(folder: folder) { f, s in
                 Task { @MainActor in progress = f; step = s }
             }
+            if !mapNote.isEmpty { TourEditor.log(mapNote, folder: folder) }
             var p = project
-            p.summary = outcome.failed == 0 ? "Tour · \(outcome.stitched) stops"
-                                            : "Tour · \(outcome.stitched) stops (\(outcome.failed) not stitched)"
+            if adding {
+                let saved = Tour.load(folder) ?? tour
+                let stitched = saved.stops.filter { $0.stitched }.count
+                let missing = saved.stops.count - stitched
+                p.summary = missing == 0 ? "Tour · \(stitched) stops" : "Tour · \(stitched) stops (\(missing) not stitched)"
+            } else {
+                p.summary = outcome.failed == 0 ? "Tour · \(outcome.stitched) stops"
+                                                : "Tour · \(outcome.stitched) stops (\(outcome.failed) not stitched)"
+            }
             store.save(p)
             onSaved(p)
             dismiss()
         }
     }
 
-    /// The walked paths were recorded in the session's coordinates at the time; move each with its two stops
-    /// (ends exactly onto the corrected stops, the middle by a blend of the two corrections).
-    private func correctLegs(before: [Int: SIMD3<Float>]) {
-        guard var legs = tour.legs, !legs.isEmpty else { return }
-        var after: [Int: SIMD3<Float>] = [:]
-        for stop in tour.stops { after[stop.id] = stop.point }
-        for k in legs.indices {
-            let leg = legs[k]
-            guard let oldA = before[leg.from], let newA = after[leg.from],
-                  let oldB = before[leg.to], let newB = after[leg.to] else { continue }
-            let startShift: SIMD3<Float> = newA - oldA
-            let endShift: SIMD3<Float> = newB - oldB
-            let moved = TourGraph.shift(Tour.vectors(leg.points), startShift: startShift, endShift: endShift)
-            legs[k].points = Tour.arrays(moved)
+    /// The walked paths of this session were recorded in its coordinates at the time; move each with its two stops
+    /// (ends exactly onto the corrected stops, the middle by a blend of the two corrections), then turn them into
+    /// tour coordinates. Legs from earlier sessions are left as they are.
+    private func correctLegs(raw: [Int: SIMD3<Float>], corrected: [Int: SIMD3<Float>], alignment: TourGraph.Alignment) {
+        guard var legs = tour.legs, !rawLegs.isEmpty else { return }
+        var placed: [Int: SIMD3<Float>] = [:]
+        for stop in tour.stops { placed[stop.id] = stop.point }
+        for leg in rawLegs where legs.indices.contains(leg.index) {
+            let startShift = correction(of: leg.from, raw: raw, corrected: corrected)
+            let endShift = correction(of: leg.to, raw: raw, corrected: corrected)
+            let moved = TourGraph.shift(leg.points, startShift: startShift, endShift: endShift)
+            let points = tourPoints(moved, with: alignment, from: placed[leg.from], to: placed[leg.to])
+            legs[leg.index].points = Tour.arrays(points)
         }
         tour.legs = legs
     }
 
+    /// How far ARKit moved a stop of this session (or the "I'm here" spot), in session coordinates; zero for others.
+    private func correction(of id: Int, raw: [Int: SIMD3<Float>], corrected: [Int: SIMD3<Float>]) -> SIMD3<Float> {
+        guard let a = raw[id], let b = corrected[id] else { return SIMD3<Float>(0, 0, 0) }
+        return b - a
+    }
+
+    private func askCancel() {
+        let empty: Bool = adding ? newCount == 0 : tour.stops.isEmpty
+        if empty { cancel() } else { confirmCancel = true }
+    }
+
     private func cancel() {
+        findToken = nil
         model.stop()
+        if adding {
+            // Put the tour back as it was and remove the new stops' folders.
+            original?.save(folder)
+            for id in rawPositions.keys { try? FileManager.default.removeItem(at: stopFolder(id)) }
+            dismiss()
+            return
+        }
         store.delete(project)
         dismiss()
     }
@@ -812,6 +1174,13 @@ struct TourDetailView: View {
     @State private var retake: RetakeRequest? = nil
     @State private var note: String? = nil
     @State private var showExport = false
+    /// Plan B5: "Add stops" is open, starting from this stop (id).
+    @State private var addFrom: AddRequest? = nil
+
+    private struct AddRequest: Identifiable {
+        var id = UUID()
+        var stopID: Int?
+    }
 
     private struct RetakeRequest: Identifiable {
         var id: Int            // the stop's id
@@ -865,7 +1234,14 @@ struct TourDetailView: View {
             .sheet(isPresented: $showExport) {
                 ExportView(project: current, sectionHeight: 1.2).environmentObject(store)
             }
-
+            .fullScreenCover(item: $addFrom) { request in
+                TourCaptureView(project: current, extending: TourCaptureView.Extend(stopID: request.stopID)) { _ in
+                    let folder = store.folder(for: project)
+                    let tour = Tour.load(folder)
+                    nav.open(folder, at: tour?.stops.firstIndex { $0.id == request.stopID })
+                }
+                .environmentObject(store)
+            }
     }
 
     private var viewer: some View {
@@ -921,6 +1297,7 @@ struct TourDetailView: View {
                     Button { Task { await stitch(force: true) } } label: { Label("Stitch everything again", systemImage: "arrow.triangle.2.circlepath") }
                     Button { showReport = true } label: { Label("Processing details", systemImage: "info.circle") }
                     if nav.hasPanoramas {
+                        Button { requestAdd() } label: { Label("Add stops", systemImage: "plus.circle") }
                         Button { showExport = true } label: { Label("Share as web page", systemImage: "globe") }
                     }
                     ProjectInfoMenuItem { showInfo = true }
@@ -963,6 +1340,11 @@ struct TourDetailView: View {
             .foregroundStyle(.primary)
         }
         .accessibilityLabel("Stop \(nav.current + 1) of \(nav.tour.stops.count), retake or delete")
+    }
+
+    private func requestAdd() {
+        let id: Int? = nav.tour.stops.indices.contains(nav.current) ? nav.tour.stops[nav.current].id : nil
+        addFrom = AddRequest(stopID: id)
     }
 
     private func requestRetake(_ index: Int) {
