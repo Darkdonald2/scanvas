@@ -34,6 +34,11 @@ jobs:
         run: |
           swiftc -O -wmo App/Sources/Process/Coverage.swift Tests/Coverage/main.swift -o coverage-test
           ./coverage-test
+      # The measurements.json model only needs Foundation and simd (see Tests/Measurements/main.swift).
+      - name: Test the saved measurements file
+        run: |
+          swiftc -O App/Sources/Models/SavedMeasurement.swift Tests/Measurements/main.swift -o measure-test
+          ./measure-test
       - name: Build
         run: bash make-ipa.command
       - name: Report compile errors

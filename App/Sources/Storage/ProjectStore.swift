@@ -85,4 +85,17 @@ final class ProjectStore: ObservableObject {
     func loadMesh(_ project: ScanProject) -> MeshData? {
         try? MeshData(contentsOf: url(ProjectFile.mesh, in: project))
     }
+
+    /// Measurements saved in the 3D viewer; empty when there are none or the file can't be read.
+    func loadMeasurements(_ project: ScanProject) -> [SavedMeasurement] {
+        SavedMeasurementFile.load(url(ProjectFile.measurements, in: project))
+    }
+
+    func saveMeasurements(_ list: [SavedMeasurement], in project: ScanProject) {
+        do {
+            try SavedMeasurementFile.save(list, to: url(ProjectFile.measurements, in: project))
+        } catch {
+            print("Saving measurements failed: \(error)")
+        }
+    }
 }
