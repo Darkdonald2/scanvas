@@ -169,42 +169,43 @@ struct HomeView: View {
     private var modes: some View {
         VStack(spacing: 12) {
             HStack(spacing: 12) {
-                ModeTile(title: "Room", subtitle: "Floor plans, walls, doors, furniture", icon: "square.split.bottomrightquarter", color: .green) {
-                    start(.room, supported: RoomCaptureSession.isSupported, reason: "Room scanning needs an iPhone or iPad with a LiDAR sensor.")
+                ModeTile(title: "Room", subtitle: "Floor plans, walls, doors, furniture", icon: "square.split.bottomrightquarter", color: .green, unavailable: DeviceSupport.shortReason(.room)) {
+                    start(.room)
                 }
-                ModeTile(title: "Space", subtitle: "Large areas as a colour 3D mesh", icon: "cube.transparent", color: .blue) {
-                    start(.space, supported: MeshScanner.isSupported, reason: "Space scanning needs a LiDAR sensor.")
-                }
-            }
-            HStack(spacing: 12) {
-                ModeTile(title: "Object", subtitle: "Guided photo capture → textured model", icon: "shippingbox", color: .orange) {
-                    start(.object, supported: ObjectCaptureSession.isSupported, reason: "Object Capture needs a LiDAR iPhone or iPad on iOS 17 or later.")
-                }
-                ModeTile(title: "Photos", subtitle: "Build a model from photos you took", icon: "photo.stack", color: .purple) {
-                    start(.photos, supported: Photogrammetry.isSupported, reason: "On-device photo reconstruction needs a LiDAR iPhone or iPad.")
+                ModeTile(title: "Space", subtitle: "Large areas as a colour 3D mesh", icon: "cube.transparent", color: .blue, unavailable: DeviceSupport.shortReason(.space)) {
+                    start(.space)
                 }
             }
             HStack(spacing: 12) {
-                ModeTile(title: "Pipes", subtitle: "Trace drainage runs: lengths, falls, levels, photos", icon: "point.topleft.down.curvedto.point.bottomright.up", color: .cyan) {
-                    start(.pipes, supported: MeshScanner.isSupported, reason: "Pipe surveys need a LiDAR sensor.")
+                ModeTile(title: "Object", subtitle: "Guided photo capture → textured model", icon: "shippingbox", color: .orange, unavailable: DeviceSupport.shortReason(.object)) {
+                    start(.object)
                 }
-                ModeTile(title: "Measure", subtitle: "Tap-to-measure distances in AR", icon: "ruler", color: .pink) {
-                    start(.measure, supported: true, reason: "")
+                ModeTile(title: "Photos", subtitle: "Build a model from photos you took", icon: "photo.stack", color: .purple, unavailable: DeviceSupport.shortReason(.photos)) {
+                    start(.photos)
                 }
             }
             HStack(spacing: 12) {
-                ModeTile(title: "360 Photo", subtitle: "Guided photos stitched into a 360° panorama", icon: "pano", color: .yellow) {
-                    start(.panorama, supported: ARWorldTrackingConfiguration.isSupported, reason: "360 photos need ARKit, which this device doesn't support.")
+                ModeTile(title: "Pipes", subtitle: "Trace drainage runs: lengths, falls, levels, photos", icon: "point.topleft.down.curvedto.point.bottomright.up", color: .cyan, unavailable: DeviceSupport.shortReason(.pipes)) {
+                    start(.pipes)
                 }
-                ModeTile(title: "Tour", subtitle: "Linked 360s you can walk through, room to room", icon: "figure.walk", color: .mint) {
-                    start(.tour, supported: ARWorldTrackingConfiguration.isSupported, reason: "Tours need ARKit, which this device doesn't support.")
+                ModeTile(title: "Measure", subtitle: "Tap-to-measure distances in AR", icon: "ruler", color: .pink, unavailable: DeviceSupport.shortReason(.measure)) {
+                    start(.measure)
+                }
+            }
+            HStack(spacing: 12) {
+                ModeTile(title: "360 Photo", subtitle: "Guided photos stitched into a 360° panorama", icon: "pano", color: .yellow, unavailable: DeviceSupport.shortReason(.panorama)) {
+                    start(.panorama)
+                }
+                ModeTile(title: "Tour", subtitle: "Linked 360s you can walk through, room to room", icon: "figure.walk", color: .mint, unavailable: DeviceSupport.shortReason(.tour)) {
+                    start(.tour)
                 }
             }
         }
     }
 
-    private func start(_ mode: CaptureMode, supported: Bool, reason: String) {
-        if supported { capture = mode } else { unsupported = reason }
+    /// Plan H2: modes this device can't run (no LiDAR) don't open the capture screen; the tile explains why.
+    private func start(_ mode: CaptureMode) {
+        if DeviceSupport.isSupported(mode) { capture = mode } else { unsupported = DeviceSupport.explanation(mode) }
     }
 
     private var emptyState: some View {
@@ -242,16 +243,23 @@ private struct FolderChip: View {
 private struct ModeTile: View {
     var title: String, subtitle: String, icon: String, color: Color
     var wide = false
+    /// Plan H2: why this device can't run the mode (the tile is dimmed and shows it), or nil.
+    var unavailable: String? = nil
     var action: () -> Void
 
     var body: some View {
         Button(action: action) {
             HStack(alignment: wide ? .center : .top, spacing: 10) {
-                Image(systemName: icon).font(.title2).foregroundStyle(color).frame(width: 32)
+                Image(systemName: icon).font(.title2).foregroundStyle(unavailable == nil ? color : Color.secondary).frame(width: 32)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title).font(.headline)
-                    Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(2).multilineTextAlignment(.leading)
+                    if let unavailable {
+                        Text(unavailable).font(.caption).foregroundStyle(.secondary).lineLimit(2).multilineTextAlignment(.leading)
+                    } else {
+                        Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(2).multilineTextAlignment(.leading)
+                    }
                 }
+                .opacity(unavailable == nil ? 1 : 0.55)
                 Spacer(minLength: 0)
             }
             .padding(14)
