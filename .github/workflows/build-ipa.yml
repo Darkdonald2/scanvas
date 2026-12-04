@@ -92,6 +92,12 @@ jobs:
         run: |
           swiftc -O App/Sources/Process/StudioSendLogic.swift Tests/StudioTransfer/main.swift -o studio-transfer-test
           ./studio-transfer-test
+      # The E57 point-cloud writer (plan D3) is plain Foundation. Its files must be byte-for-byte those of the
+      # reference writer Tests/E57/e57_reference.py, which independent E57 readers checked (Tests/E57/verify.py).
+      - name: Test the E57 writer
+        run: |
+          swiftc -O App/Sources/Export/E57Writer.swift Tests/E57/main.swift -o e57-test
+          ./e57-test
       - name: Build
         run: bash make-ipa.command
       # The tour web export (plan B3) reads its page from the app bundle: check it was copied in with its marker.
