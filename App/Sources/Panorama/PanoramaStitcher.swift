@@ -18,6 +18,12 @@ import simd
 //  4. Paint the panorama: each output pixel is a weighted mix of the photos that see it, weighted toward
 //     each photo's centre so changes from one photo to the next are gradual.
 //  5. Fill anything no photo saw (usually straight down) with the surrounding colours.
+//  6. Optionally cover the floor straight down (the photographer's feet and shadow), see `applyFloorPatch`.
+//
+// Bright windows (plan C1): a photo may come with a second, darker copy taken from the same pose (`dark`). Before
+// anything else the pair is fused into one image (`fuseDark`): where the normal photo is nearly white, the dark
+// photo, scaled back up by the exposure ratio, takes over; highlights are then compressed with a soft knee so the
+// result still fits in 8 bits. Captures without dark photos are stitched exactly as before.
 
 /// One photo of a 360 capture: where the camera pointed and its lens, in ARKit's conventions.
 struct PanoShot: Codable {
@@ -31,6 +37,19 @@ struct PanoShot: Codable {
     var cy: Double
     /// Camera-to-world rotation, row-major. Camera axes: x right, y up (in the image), looking along -z.
     var rotation: [Double]
+    /// Plan C1: true when a second photo about 2 stops darker was taken from the same pose, saved as
+    /// `darkName(for: file)`. Nil in captures made before (and for photos that didn't need one).
+    var dark: Bool?
+    /// How many times less light the dark photo got (exposure time × ISO), as set on the camera. The stitcher
+    /// measures the real ratio from the two photos and uses this only when it can't.
+    var darkRatio: Double?
+
+    /// "shot_03.jpg" → "shot_03_dark.jpg".
+    static func darkName(for file: String) -> String {
+        let ext = (file as NSString).pathExtension
+        let base = (file as NSString).deletingPathExtension
+        return ext.isEmpty ? base + "_dark" : base + "_dark." + ext
+    }
 
     var matrix: simd_double3x3 {
         get {
@@ -80,6 +99,22 @@ struct PanoramaStitcher {
         /// World heading (radians, 0 = ARKit's -z, turning toward +x) at the middle of the panorama.
         /// nil puts the first photo in the middle. Tours use 0 so every stop shares the same axes.
         var centreYaw: Double? = nil
+        /// Plan C1: fuse each photo with its dark copy where it has one. Off ignores dark photos.
+        var fuseDark = true
+        /// Plan C2: what to put straight down. Off by default here; the app passes the user's setting.
+        var floorPatch = FloorPatch.off
+        /// Drawn in the middle of the disc for `FloorPatch.disc` (white text on a clear background, square).
+        var floorLabel: CGImage? = nil
+    }
+
+    /// Plan C2: what covers the floor below `floorPatchPitch`.
+    enum FloorPatch: String, CaseIterable {
+        /// Leave the photos as they are.
+        case off
+        /// Fill from the floor just around it, smoothly (the photographer's feet and shadow disappear).
+        case blur
+        /// A plain dark disc, with `floorLabel` in it.
+        case disc
     }
 
     struct Report {
@@ -94,6 +129,12 @@ struct PanoramaStitcher {
         var gains: [SIMD3<Float>] = []
         var uncoveredFraction = 0.0
         var seconds = 0.0
+        /// Plan C1: photos fused with their dark copy, and dark copies not used (unreadable, too little darker,
+        /// or the phone moved between the two).
+        var darkPhotos = 0
+        var darkRejected = 0
+        /// Plan C2: the floor patch applied, if any.
+        var floorPatch: FloorPatch = .off
 
         var summary: String {
             var lines = ["shots: \(shots)"]
@@ -108,6 +149,12 @@ struct PanoramaStitcher {
                 lines.append(String(format: "brightness gains: %.2f to %.2f", g.min() ?? 1, g.max() ?? 1))
             }
             lines.append(String(format: "not seen by any photo: %.1f%%", uncoveredFraction * 100))
+            if darkPhotos > 0 || darkRejected > 0 {
+                lines.append("bright windows: \(darkPhotos) photos fused with a darker copy" + (darkRejected > 0 ? ", \(darkRejected) darker copies not used" : ""))
+            }
+            if floorPatch != .off {
+                lines.append(String(format: "floor patch: %@ below %.0f°", floorPatch.rawValue, PanoramaStitcher.floorPatchPitch))
+            }
             lines.append(String(format: "time: %.1f s", seconds))
             return lines.joined(separator: "\n")
         }
@@ -139,7 +186,22 @@ struct PanoramaStitcher {
             progress(0.25 * Double(i) / Double(shots.count), "Loading photo \(i + 1) of \(shots.count)")
             let scale = min(1.0, pxPerRadian * 1.15 / shot.fx)
             let maxPixel = Int((Double(max(shot.width, shot.height)) * scale).rounded())
-            sources.append(try Source(url: folder.appendingPathComponent(shot.file), shot: shot, maxPixel: maxPixel))
+            let source = try Source(url: folder.appendingPathComponent(shot.file), shot: shot, maxPixel: maxPixel)
+            if options.fuseDark && shot.dark == true {
+                // Plan C1. A dark copy that can't be read or doesn't fit is skipped, never fatal.
+                let darkURL = folder.appendingPathComponent(PanoShot.darkName(for: shot.file))
+                var used = false
+                if let dark = try? Source(url: darkURL, shot: shot, maxPixel: maxPixel), dark.w == source.w, dark.h == source.h {
+                    used = fuseDark(source, dark: dark, fullWidth: shot.width, storedRatio: shot.darkRatio)
+                }
+                if used { report.darkPhotos += 1 } else { report.darkRejected += 1 }
+            }
+            sources.append(source)
+        }
+        // Fused photos have their highlights compressed; the others get the same curve so they still match.
+        let anyFused = sources.contains { $0.fused }
+        if anyFused {
+            for s in sources where !s.fused { applyToneCurve(s) }
         }
 
         // 2. Directions.
@@ -154,7 +216,8 @@ struct PanoramaStitcher {
         // 3. Brightness.
         if options.gainCompensation && sources.count > 1 {
             progress(0.62, "Matching brightness")
-            let gains = gainCompensation(sources)
+            // With fused photos, highlights (compressed differently from photo to photo near windows) are left out.
+            let gains = gainCompensation(sources, brightLimit: anyFused ? Double(toneKneeByte) : 256)
             for (s, g) in zip(sources, gains) { s.gain = g }
             report.gains = gains
         }
@@ -172,6 +235,11 @@ struct PanoramaStitcher {
             progress(0.96, "Filling gaps")
             fillGaps(pixels, width: W, height: H)
         }
+        if options.floorPatch != .off {
+            progress(0.97, "Covering the floor")
+            applyFloorPatch(pixels, width: W, height: H, mode: options.floorPatch, label: options.floorLabel)
+            report.floorPatch = options.floorPatch
+        }
         guard let image = makeImage(pixels, width: W, height: H) else { throw PanoramaError.writeFailed }
         report.seconds = Date().timeIntervalSince(start)
         progress(1, "Done")
@@ -186,6 +254,8 @@ struct PanoramaStitcher {
         let rgba: UnsafeMutablePointer<UInt8>
         var rotation: simd_double3x3
         var gain = SIMD3<Float>(1, 1, 1)
+        /// Plan C1: fused with a dark copy (its pixels are on the compressed-highlight curve).
+        var fused = false
         /// Small grey copy for alignment, with matching intrinsics.
         var grey: [Float] = []
         var gw = 0, gh = 0
@@ -579,7 +649,8 @@ struct PanoramaStitcher {
 
     /// One gain per photo and colour channel, so that photos agree where they overlap (the method of Brown and
     /// Lowe, as used by OpenCV): differences in overlaps are weighed against keeping gains near 1.
-    private static func gainCompensation(_ sources: [Source]) -> [SIMD3<Float>] {
+    /// Samples brighter than `brightLimit` (0-255, any channel) are left out; 256 keeps everything.
+    private static func gainCompensation(_ sources: [Source], brightLimit: Double) -> [SIMD3<Float>] {
         let n = sources.count
         let W = 720, H = 360
         // Mean colour of photo i where it overlaps photo j, and how many samples.
@@ -594,7 +665,9 @@ struct PanoramaStitcher {
                 var seen: [(Int, SIMD3<Double>)] = []
                 for (k, s) in sources.enumerated() {
                     guard simd_dot(d, s.centre) > cos(s.radius) else { continue }
-                    if let c = sample(s, rts[k], d, edge: 0.1) { seen.append((k, c)) }
+                    guard let c = sample(s, rts[k], d, edge: 0.1) else { continue }
+                    if brightLimit < 256 && max(c.x, c.y, c.z) >= brightLimit { continue }
+                    seen.append((k, c))
                 }
                 guard seen.count > 1 else { continue }
                 for (a, ca) in seen {
@@ -854,6 +927,427 @@ struct PanoramaStitcher {
                        space: CGColorSpace(name: CGColorSpace.sRGB)!,
                        bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
                        provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+    }
+
+    // MARK: - Bright windows (plan C1)
+
+    /// A photo needs a darker copy when more than this share of it is clipped (luma at or above `clipLevel`).
+    static let brightClipShare = 0.08
+    /// Luma (0-255, full range) counted as clipped.
+    static let clipLevel: UInt8 = 250
+    /// Where the normal photo's brightest channel passes this (0-1), the dark photo starts to take over; fully
+    /// at `fuseFull`.
+    static let fuseStart = 0.85
+    static let fuseFull = 0.95
+    /// Width of the box blur that smooths the take-over weights, in pixels of the full-size photo.
+    static let fuseBlurFullSize = 15
+    /// Highlight curve: identity up to `toneKnee` (0-1, as stored), then a log-shaped roll-off with no kink that
+    /// reaches white at `toneCeiling` times the normal photo's white (2 stops, what the capture aims for).
+    static let toneKnee = 0.80
+    static let toneCeiling = 4.0
+    /// Two photos of one pose must agree at least this well (correlation of their mid-tones), or the phone moved
+    /// between them and the dark one is not used.
+    static let fuseMinCorrelation = 0.85
+
+    /// Share of the samples (every `step`-th pixel in both directions) of an 8-bit luma plane that are at or above
+    /// `level`. The capture calls it on the camera's luma plane; the test on its rendered photos.
+    static func clippedFraction(_ base: UnsafePointer<UInt8>, width: Int, height: Int, rowBytes: Int,
+                                step: Int = 8, level: UInt8 = clipLevel) -> Double {
+        let s = max(1, step)
+        var total = 0, clipped = 0
+        var y = s / 2
+        while y < height {
+            let row = base + y * rowBytes
+            var x = s / 2
+            while x < width {
+                total += 1
+                if row[x] >= level { clipped += 1 }
+                x += s
+            }
+            y += s
+        }
+        return total > 0 ? Double(clipped) / Double(total) : 0
+    }
+
+    /// Stored value (0-255) → linear light (0-1). A plain 2.2 gamma: close enough to sRGB for blending.
+    private static let linearTable: [Float] = (0..<256).map { Float(pow(Double($0) / 255, 2.2)) }
+
+    private static func encode(_ linear: Float) -> UInt8 {
+        let v = Double(max(0, min(1, linear)))
+        return UInt8((pow(v, 1 / 2.2) * 255).rounded())
+    }
+
+    private static var toneKneeLinear: Double { pow(toneKnee, 2.2) }
+    /// The first stored value the curve changes (values below it pass through untouched).
+    static var toneKneeByte: Int { Int((toneKnee * 255).rounded(.up)) }
+
+    /// The roll-off's shape: log(1 + a t) / log(1 + a), with `a` chosen so the slope at the knee is 1.
+    private static let toneShape: Double = {
+        let k = pow(toneKnee, 2.2)
+        let slope = (toneCeiling - k) / (1 - k)        // a / log(1 + a) must equal this
+        var lo = 1e-6, hi = 1e6
+        for _ in 0..<200 {
+            let a = (lo * hi).squareRoot()
+            if a / log(1 + a) < slope { lo = a } else { hi = a }
+        }
+        return (lo * hi).squareRoot()
+    }()
+
+    /// Linear light (normal photo's white = 1, up to `toneCeiling`) → linear light 0-1.
+    static func toneCurve(_ x: Double) -> Double {
+        let k = toneKneeLinear
+        guard x > k else { return max(0, x) }
+        let t = min(1, (x - k) / (toneCeiling - k))
+        let a = toneShape
+        return k + (1 - k) * log(1 + a * t) / log(1 + a)
+    }
+
+    /// The curve on stored values, for photos without a dark copy (clipped white becomes the curve's value of 1).
+    private static let toneTable: [UInt8] = (0..<256).map { (v: Int) -> UInt8 in
+        if v < toneKneeByte { return UInt8(v) }
+        let light = Double(linearTable[v])
+        return encode(Float(toneCurve(light)))
+    }
+
+    private static func applyToneCurve(_ s: Source) {
+        let n = s.w * s.h
+        for k in 0..<n {
+            let p = s.rgba + k * 4
+            p[0] = toneTable[Int(p[0])]
+            p[1] = toneTable[Int(p[1])]
+            p[2] = toneTable[Int(p[2])]
+        }
+    }
+
+    /// Fuses `source` with its dark copy in place. Returns false (and leaves `source` as it was) when the dark photo
+    /// isn't usable: less than 1.5 times darker, or it doesn't line up with the normal one.
+    static func fuseDark(_ source: Source, dark: Source, fullWidth: Int, storedRatio: Double?) -> Bool {
+        let w = source.w, h = source.h
+        let lin = linearTable
+        // 1. The real exposure ratio, from mid-tones both photos hold well, and whether they line up.
+        var ratios: [Float] = []
+        var sn = 0.0, sd = 0.0, snn = 0.0, sdd = 0.0, snd = 0.0
+        let low = UInt8(0.2 * 255), high = UInt8(0.8 * 255)
+        for y in stride(from: 1, to: h, by: 3) {
+            for x in stride(from: 1, to: w, by: 3) {
+                let p = source.rgba + (y * w + x) * 4
+                let q = dark.rgba + (y * w + x) * 4
+                let top = max(p[0], p[1], p[2])
+                guard top >= low, top <= high, q[1] >= 8 else { continue }
+                let a = Double(lin[Int(p[1])])
+                let b = Double(lin[Int(q[1])])
+                ratios.append(Float(a / b))
+                sn += a; sd += b; snn += a * a; sdd += b * b; snd += a * b
+            }
+        }
+        var ratio = storedRatio ?? toneCeiling
+        if ratios.count >= 100 {
+            let m = Double(ratios.count)
+            let cov = snd - sn * sd / m
+            let vn = snn - sn * sn / m, vd = sdd - sd * sd / m
+            if vn > 1e-9 && vd > 1e-9 && cov / (vn * vd).squareRoot() < fuseMinCorrelation { return false }
+            ratios.sort()
+            ratio = Double(ratios[ratios.count / 2])
+        }
+        guard ratio >= 1.5 else { return false }
+        ratio = min(ratio, 16)
+
+        // 2. Take-over weight: 0 below fuseStart, 1 above fuseFull, then smoothed.
+        var weight = [Float](repeating: 0, count: w * h)
+        var any = false
+        let start = Float(fuseStart * 255), span = Float((fuseFull - fuseStart) * 255)
+        for k in 0..<(w * h) {
+            let p = source.rgba + k * 4
+            let top = Float(max(p[0], p[1], p[2]))
+            guard top > start else { continue }
+            weight[k] = min(1, (top - start) / span)
+            any = true
+        }
+        if any {
+            let width = Double(fuseBlurFullSize) * Double(w) / Double(max(1, fullWidth))
+            let radius = max(1, Int((width / 2).rounded()))
+            boxBlur(&weight, w, h, radius: radius)
+            // Doubled, so pixels at the edge of a clipped area still take the dark photo fully.
+            for k in 0..<(w * h) { weight[k] = min(1, 2 * weight[k]) }
+        }
+
+        // 3. Blend in linear light, compress the highlights, store.
+        let r = Float(ratio)
+        for k in 0..<(w * h) {
+            let p = source.rgba + k * 4
+            let wk = weight[k]
+            if wk <= 0 {
+                p[0] = toneTable[Int(p[0])]; p[1] = toneTable[Int(p[1])]; p[2] = toneTable[Int(p[2])]
+                continue
+            }
+            let q = dark.rgba + k * 4
+            for c in 0..<3 {
+                let normal: Float = lin[Int(p[c])]
+                let darker: Float = lin[Int(q[c])] * r
+                let mixed: Float = normal * (1 - wk) + darker * wk
+                p[c] = encode(Float(toneCurve(Double(mixed))))
+            }
+        }
+        source.fused = true
+        return true
+    }
+
+    /// In-place separable box blur (radius in pixels; edges use the pixels that exist).
+    private static func boxBlur(_ v: inout [Float], _ w: Int, _ h: Int, radius: Int) {
+        guard radius > 0, w > 0, h > 0 else { return }
+        var line = [Float](repeating: 0, count: max(w, h))
+        var prefix = [Float](repeating: 0, count: max(w, h) + 1)
+        for y in 0..<h {
+            for x in 0..<w { line[x] = v[y * w + x] }
+            for x in 0..<w { prefix[x + 1] = prefix[x] + line[x] }
+            for x in 0..<w {
+                let a = max(0, x - radius), b = min(w, x + radius + 1)
+                v[y * w + x] = (prefix[b] - prefix[a]) / Float(b - a)
+            }
+        }
+        for x in 0..<w {
+            for y in 0..<h { line[y] = v[y * w + x] }
+            for y in 0..<h { prefix[y + 1] = prefix[y] + line[y] }
+            for y in 0..<h {
+                let a = max(0, y - radius), b = min(h, y + radius + 1)
+                v[y * w + x] = (prefix[b] - prefix[a]) / Float(b - a)
+            }
+        }
+    }
+
+    // MARK: - Floor patch (plan C2)
+
+    /// Below this pitch (degrees) the floor is replaced. The photographer's feet, legs and shadow fall within
+    /// about 20° of straight down in every layout, so the patch always covers this cap (see HANDOVER for why it
+    /// isn't limited to uncovered areas). Off in Settings gives the real floor back after "Stitch again".
+    static let floorPatchPitch = -70.0
+    /// The ring the fill is made from: between this pitch and `floorPatchPitch`.
+    static let floorRingPitch = -62.0
+    /// Soft band above `floorPatchPitch` (degrees) where the patch fades into the photos; above it nothing changes.
+    static let floorBandDegrees = 4.0
+    /// The disc's colour (0-255).
+    static let floorDiscColour = SIMD3<Float>(40, 40, 44)
+
+    /// Covers the cap below `floorPatchPitch` of an equirectangular RGBA image (any yaw: the label's top faces the
+    /// middle of the image). The cap and the ring around it are turned into a square seen from above (distance
+    /// from straight down → radius, heading → angle), the cap is filled inward from the ring (push-pull), smoothed,
+    /// and drawn back, fading out across `floorBandDegrees`. Rows above the band are not touched.
+    static func applyFloorPatch(_ pixels: UnsafeMutablePointer<UInt8>, width W: Int, height H: Int,
+                                mode: FloorPatch, label: CGImage?) {
+        guard mode != .off, W >= 64, H >= 32 else { return }
+        let ppr = Double(W) / (2 * Double.pi)                       // pixels per radian, same as the panorama
+        let capR = (90 + floorPatchPitch) * Double.pi / 180
+        let ringR = (90 + floorRingPitch) * Double.pi / 180
+        let band = floorBandDegrees * Double.pi / 180
+        let half = Int((ringR * ppr).rounded(.up)) + 2
+        let S = 2 * half
+
+        // 1. Seen from above: everything outside the cap is known, the cap is not.
+        var colour = [SIMD3<Float>](repeating: .zero, count: S * S)
+        var known = [Float](repeating: 0, count: S * S)
+        for j in 0..<S {
+            let py: Double = (Double(j) + 0.5 - Double(half)) / ppr
+            for i in 0..<S {
+                let px: Double = (Double(i) + 0.5 - Double(half)) / ppr
+                let r: Double = (px * px + py * py).squareRoot()
+                guard r >= capR else { continue }
+                let lon: Double = atan2(px, -py)
+                colour[j * S + i] = sampleEquirect(pixels, W, H, lon: lon, lat: r - Double.pi / 2)
+                known[j * S + i] = 1
+            }
+        }
+
+        // 2. Fill inward and smooth.
+        var smooth = pushPull(colour, known, S)
+        let blur = max(1, Int((band * ppr / 2).rounded()))
+        for _ in 0..<2 { boxBlur3(&smooth, S, radius: blur) }
+
+        // 3. The disc, drawn in the same square.
+        let disc: [SIMD3<Float>] = mode == .disc ? discImage(size: S, radius: capR * ppr, label: label) : []
+
+        // 4. Back into the panorama, row by row (distance from straight down depends only on the row).
+        let limit = capR + band
+        let fillImage = smooth
+        let lons: [Double] = (0..<W).map { (Double($0) + 0.5) / Double(W) * 2 * Double.pi - Double.pi }
+        let sinLon: [Double] = lons.map { sin($0) }
+        let cosLon: [Double] = lons.map { cos($0) }
+        DispatchQueue.concurrentPerform(iterations: H) { y in
+            let lat: Double = Double.pi / 2 - (Double(y) + 0.5) / Double(H) * Double.pi
+            let r: Double = lat + Double.pi / 2
+            guard r < limit else { return }
+            var a: Float = 1
+            if r > capR {
+                let t = Float((limit - r) / band)
+                a = t * t * (3 - 2 * t)
+            }
+            // The disc's edge, smoothed over a pixel.
+            let inDisc = Float(max(0, min(1, (capR - r) * ppr + 0.5)))
+            for x in 0..<W {
+                let fx: Double = r * sinLon[x] * ppr + Double(half) - 0.5
+                let fy: Double = -r * cosLon[x] * ppr + Double(half) - 0.5
+                var fill = bilinear(fillImage, S, fx, fy)
+                if !disc.isEmpty && inDisc > 0 {
+                    let d = bilinear(disc, S, fx, fy)
+                    fill = fill * (1 - inDisc) + d * inDisc
+                }
+                let o = pixels + (y * W + x) * 4
+                let orig = SIMD3<Float>(Float(o[0]), Float(o[1]), Float(o[2]))
+                let c: SIMD3<Float> = orig * (1 - a) + fill * a
+                o[0] = byte(c.x); o[1] = byte(c.y); o[2] = byte(c.z); o[3] = 255
+            }
+        }
+    }
+
+    /// Colour of an equirectangular image (longitude 0 in the middle) at (lon, lat), bilinear, wrapping across.
+    private static func sampleEquirect(_ pixels: UnsafeMutablePointer<UInt8>, _ W: Int, _ H: Int,
+                                       lon: Double, lat: Double) -> SIMD3<Float> {
+        let fx: Double = (lon + Double.pi) / (2 * Double.pi) * Double(W) - 0.5
+        let fy: Double = max(0, min(Double(H - 1), (Double.pi / 2 - lat) / Double.pi * Double(H) - 0.5))
+        let x0f = floor(fx)
+        let tx = Float(fx - x0f), ty = Float(fy - floor(fy))
+        let x0 = ((Int(x0f) % W) + W) % W, x1 = (x0 + 1) % W
+        let y0 = Int(fy), y1 = min(H - 1, y0 + 1)
+        func at(_ x: Int, _ y: Int) -> SIMD3<Float> {
+            let p = pixels + (y * W + x) * 4
+            return SIMD3<Float>(Float(p[0]), Float(p[1]), Float(p[2]))
+        }
+        let top: SIMD3<Float> = at(x0, y0) * (1 - tx) + at(x1, y0) * tx
+        let bottom: SIMD3<Float> = at(x0, y1) * (1 - tx) + at(x1, y1) * tx
+        return top * (1 - ty) + bottom * ty
+    }
+
+    /// Bilinear sample of a square S×S colour image, clamped at the edges.
+    private static func bilinear(_ img: [SIMD3<Float>], _ S: Int, _ fx: Double, _ fy: Double) -> SIMD3<Float> {
+        let x = max(0, min(Double(S - 1), fx)), y = max(0, min(Double(S - 1), fy))
+        let x0 = Int(x), y0 = Int(y)
+        let x1 = min(S - 1, x0 + 1), y1 = min(S - 1, y0 + 1)
+        let tx = Float(x - Double(x0)), ty = Float(y - Double(y0))
+        let top: SIMD3<Float> = img[y0 * S + x0] * (1 - tx) + img[y0 * S + x1] * tx
+        let bottom: SIMD3<Float> = img[y1 * S + x0] * (1 - tx) + img[y1 * S + x1] * tx
+        return top * (1 - ty) + bottom * ty
+    }
+
+    /// Fills unknown pixels (weight 0) of a square image from the known ones: a pyramid of averages is built
+    /// (pull), then each level's empty pixels take the smoothly sampled coarser level (push). Known pixels keep
+    /// their colour. The same idea as the texturer's gap fill.
+    private static func pushPull(_ colour: [SIMD3<Float>], _ weight: [Float], _ S: Int) -> [SIMD3<Float>] {
+        struct Level { var c: [SIMD3<Float>]; var w: [Float]; var n: Int }
+        // Colours are stored premultiplied by weight.
+        var levels: [Level] = [Level(c: zip(colour, weight).map { $0 * $1 }, w: weight, n: S)]
+        while levels[levels.count - 1].n > 1 {
+            let prev = levels[levels.count - 1]
+            let n = (prev.n + 1) / 2
+            var c = [SIMD3<Float>](repeating: .zero, count: n * n)
+            var w = [Float](repeating: 0, count: n * n)
+            for y in 0..<prev.n {
+                for x in 0..<prev.n {
+                    let k = (y / 2) * n + x / 2
+                    c[k] += prev.c[y * prev.n + x]
+                    w[k] += prev.w[y * prev.n + x]
+                }
+            }
+            levels.append(Level(c: c, w: w, n: n))
+        }
+        let top = levels[levels.count - 1]
+        var filled: [SIMD3<Float>] = top.w[0] > 0 ? [top.c[0] / top.w[0]] : [SIMD3<Float>(repeating: 128)]
+        var fn = 1
+        for li in stride(from: levels.count - 2, through: 0, by: -1) {
+            let L = levels[li]
+            var next = [SIMD3<Float>](repeating: .zero, count: L.n * L.n)
+            for y in 0..<L.n {
+                for x in 0..<L.n {
+                    let k = y * L.n + x
+                    let coarse = bilinear(filled, fn, (Double(x) + 0.5) / 2 - 0.5, (Double(y) + 0.5) / 2 - 0.5)
+                    let wk = L.w[k]
+                    if wk <= 0 {
+                        next[k] = coarse
+                    } else {
+                        let own = L.c[k] / wk
+                        let a = min(1, wk)
+                        next[k] = own * a + coarse * (1 - a)
+                    }
+                }
+            }
+            filled = next
+            fn = L.n
+        }
+        return filled
+    }
+
+    /// Box blur of a square colour image, separable, in place.
+    private static func boxBlur3(_ img: inout [SIMD3<Float>], _ S: Int, radius: Int) {
+        var line = [SIMD3<Float>](repeating: .zero, count: S)
+        var prefix = [SIMD3<Float>](repeating: .zero, count: S + 1)
+        for pass in 0..<2 {
+            for a in 0..<S {
+                for b in 0..<S { line[b] = pass == 0 ? img[a * S + b] : img[b * S + a] }
+                for b in 0..<S { prefix[b + 1] = prefix[b] + line[b] }
+                for b in 0..<S {
+                    let lo = max(0, b - radius), hi = min(S, b + radius + 1)
+                    let v: SIMD3<Float> = (prefix[hi] - prefix[lo]) / Float(hi - lo)
+                    if pass == 0 { img[a * S + b] = v } else { img[b * S + a] = v }
+                }
+            }
+        }
+    }
+
+    /// The disc for `FloorPatch.disc`, in the square seen from above: the disc colour with the label over it.
+    private static func discImage(size S: Int, radius: Double, label: CGImage?) -> [SIMD3<Float>] {
+        var out = [SIMD3<Float>](repeating: floorDiscColour, count: S * S)
+        guard let label else { return out }
+        // The label fills a square inside the disc, top toward the middle of the panorama.
+        let side = max(8, Int(radius * 2 * 0.6))
+        var rgba = [UInt8](repeating: 0, count: side * side * 4)
+        let drawn: Bool = rgba.withUnsafeMutableBytes { (raw: UnsafeMutableRawBufferPointer) -> Bool in
+            guard let ctx = CGContext(data: raw.baseAddress, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            ctx.interpolationQuality = .high
+            ctx.draw(label, in: CGRect(x: 0, y: 0, width: side, height: side))
+            return true
+        }
+        guard drawn else { return out }
+        let origin = S / 2 - side / 2
+        for y in 0..<side {
+            for x in 0..<side {
+                let p = (y * side + x) * 4
+                let alpha = Float(rgba[p + 3]) / 255
+                guard alpha > 0 else { continue }
+                let k = (origin + y) * S + origin + x
+                guard k >= 0 && k < S * S else { continue }
+                let c = SIMD3<Float>(Float(rgba[p]), Float(rgba[p + 1]), Float(rgba[p + 2]))   // premultiplied
+                out[k] = out[k] * (1 - alpha) + c
+            }
+        }
+        return out
+    }
+
+    // MARK: - Smaller copies (plan C3)
+
+    /// Writes a copy of a saved panorama `width` pixels wide (height half), with the same 360 tags as `writeJPEG`,
+    /// decoding the original at reduced size so the full image is never held in memory.
+    static func writeResizedCopy(of url: URL, width: Int, to out: URL, quality: Double = 0.9) throws {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { throw PanoramaError.unreadable(url.lastPathComponent) }
+        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                        kCGImageSourceCreateThumbnailWithTransform: false,
+                                        kCGImageSourceThumbnailMaxPixelSize: width,
+                                        kCGImageSourceShouldCacheImmediately: true]
+        guard let small = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+            throw PanoramaError.unreadable(url.lastPathComponent)
+        }
+        var image = small
+        let w = max(2, width / 2 * 2), h = w / 2
+        if small.width != w || small.height != h {
+            // Make it exactly 2:1, which 360 viewers expect.
+            guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { throw PanoramaError.writeFailed }
+            ctx.interpolationQuality = .high
+            ctx.draw(small, in: CGRect(x: 0, y: 0, width: w, height: h))
+            guard let fixed = ctx.makeImage() else { throw PanoramaError.writeFailed }
+            image = fixed
+        }
+        try writeJPEG(image, to: out, quality: quality)
     }
 
     // MARK: - Saving

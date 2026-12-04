@@ -2,6 +2,7 @@ import SwiftUI
 import ARKit
 import RealityKit
 import CoreImage
+import AVFoundation
 
 /// Guided 360 capture. Dots float around the user where photos are needed; lining the centre circle up with a
 /// dot and holding still takes a full-resolution photo. ARKit tracks where the phone points (gyro plus camera),
@@ -86,6 +87,10 @@ final class PanoramaCaptureModel: NSObject, ObservableObject, ARSessionDelegate 
     private var lastTime: TimeInterval = 0
     private var busy = false
     private var exposureLocked = false
+    /// How fast the phone turned at the last frame (degrees a second), while capturing.
+    private var lastSpeed = 0.0
+    /// Plan C1: a darker photo being taken; nil otherwise. While set, the camera may be in the dark state.
+    private var darkStep: DarkStep?
     private let writer = DispatchQueue(label: "scanvas.pano.writer", qos: .userInitiated)
     private let ciContext = CIContext()
 
@@ -93,6 +98,31 @@ final class PanoramaCaptureModel: NSObject, ObservableObject, ARSessionDelegate 
     /// Further than this from the spot, the photos stop lining up and the user is asked to come back.
     static let spotLimit: Float = 0.25
     private static let holdSeconds = 0.4
+
+    // MARK: Bright windows (plan C1)
+
+    /// Settings switch "Bright windows (two exposures)", on by default. Also read by `PanoramaBuilder`.
+    static let brightWindowsKey = "panoBrightWindows"
+    static var brightWindows: Bool { UserDefaults.standard.object(forKey: brightWindowsKey) as? Bool ?? true }
+    /// The darker photo is taken only while the phone turns slower than this (degrees a second); both photos
+    /// share the normal one's direction.
+    static let darkStillSpeed = 12.0
+    /// How much darker (stops).
+    static let darkStops = 2.0
+    /// Longest wait for the camera to report the darker exposure applied (seconds); after that the dot gets no
+    /// darker photo.
+    static let darkApplyTimeout = 0.6
+
+    /// The exposure to go back to, and what to do with the darker photo.
+    private struct DarkStep {
+        var token: UUID
+        var duration: CMTime
+        var iso: Float
+        var mode: AVCaptureDevice.ExposureMode
+        var ratio: Double
+        var shooting = false
+        var done: (CVPixelBuffer?, Double) -> Void
+    }
 
     init(folder: URL) {
         self.folder = folder
@@ -130,6 +160,7 @@ final class PanoramaCaptureModel: NSObject, ObservableObject, ARSessionDelegate 
         moved = false
         spotFixed = false
         spotOffset = nil
+        endDarkStep()
         setExposureLock(false)
         capturing = true
     }
@@ -139,6 +170,7 @@ final class PanoramaCaptureModel: NSObject, ObservableObject, ARSessionDelegate 
     func endStop() -> (position: SIMD3<Float>, anchor: UUID)? {
         capturing = false
         removeDots()
+        endDarkStep()
         setExposureLock(false)
         hold = 0
         arrow = nil
@@ -218,9 +250,15 @@ final class PanoramaCaptureModel: NSObject, ObservableObject, ARSessionDelegate 
     }
 
     func stop() {
+        endDarkStep()
         setTorch(false)
         setExposureLock(false)
         arView.session.pause()
+    }
+
+    deinit {
+        // Never leave the camera dark (main thread normally; the device calls are safe from any thread).
+        if let step = darkStep { restoreExposure(step) }
     }
 
     /// Plan E3. Main thread. The first photo of a 360 locks exposure; switching the torch after that unlocks it,
@@ -269,7 +307,8 @@ final class PanoramaCaptureModel: NSObject, ObservableObject, ARSessionDelegate 
         let now = frame.timestamp
         // Read before the tracking check: in the dark tracking is often limited, and that is when this matters.
         let intensity: Double? = frame.lightEstimate.map { Double($0.ambientIntensity) }
-        if lowLight.update(intensity, at: now) { tooDark = lowLight.dark }
+        // Frames taken at the darker exposure (plan C1) would trip the warning.
+        if darkStep == nil && lowLight.update(intensity, at: now) { tooDark = lowLight.dark }
         guard case .normal = frame.camera.trackingState else {
             alignedSince = nil
             if hold != 0 { hold = 0 }
@@ -326,6 +365,9 @@ final class PanoramaCaptureModel: NSObject, ObservableObject, ARSessionDelegate 
         lastTime = now
         let fast = speed > 60
         if fast != tooFast { tooFast = fast }
+        lastSpeed = speed
+        // Moving while a darker photo is pending: skip it for this dot.
+        if let step = darkStep, !step.shooting, speed >= Self.darkStillSpeed { endDarkStep() }
 
         // The pending dot nearest to where the camera points.
         var next = -1
@@ -372,7 +414,14 @@ final class PanoramaCaptureModel: NSObject, ObservableObject, ARSessionDelegate 
     }
 
     func session(_ session: ARSession, didFailWithError error: Error) {
-        DispatchQueue.main.async { self.errorMessage = "The camera stopped: \(error.localizedDescription)" }
+        DispatchQueue.main.async {
+            self.endDarkStep()
+            self.errorMessage = "The camera stopped: \(error.localizedDescription)"
+        }
+    }
+
+    func sessionWasInterrupted(_ session: ARSession) {
+        DispatchQueue.main.async { self.endDarkStep() }
     }
 
     // MARK: Taking a photo
@@ -411,6 +460,8 @@ final class PanoramaCaptureModel: NSObject, ObservableObject, ARSessionDelegate 
         shot.matrix = r
 
         guard capturing, targets.indices.contains(index) else { busy = false; return }
+        // Plan C1: a window or lamp blows out more than a little of this photo, so a darker one follows.
+        let wantDark = Self.brightWindows && Self.clippedShare(buffer) > PanoramaStitcher.brightClipShare
         targets[index].done = true
         paint(index)
         shotsTaken += 1
@@ -427,30 +478,176 @@ final class PanoramaCaptureModel: NSObject, ObservableObject, ARSessionDelegate 
         if !exposureLocked { setExposureLock(true) }
 
         let url = folder.appendingPathComponent(name)
+        let job = SaveJob(shot: shot, index: index, url: url)
         let image = CIImage(cvPixelBuffer: buffer)
         writer.async { [weak self] in
             guard let self else { return }
-            var ok = true
-            do {
-                try self.ciContext.writeJPEGRepresentation(of: image, to: url, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                                           options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.92])
-            } catch {
-                ok = false
-            }
+            let ok = self.writeJPEG(image, to: url)
             DispatchQueue.main.async {
-                self.busy = false
-                // The stop this photo belongs to may have ended meanwhile.
-                guard url.deletingLastPathComponent().standardizedFileURL.path == self.folder.standardizedFileURL.path else { return }
-                guard ok else {
-                    self.targets[index].done = false
-                    self.shotsTaken -= 1
-                    self.paint(index)
-                    return
-                }
-                self.shots.append(shot)
-                self.writeList()
+                job.normalOK = ok
+                self.finishSave(job)
             }
         }
+        guard wantDark else { return }
+        job.waitingForDark = true
+        takeDarkPhoto { [weak self] darkBuffer, ratio in
+            guard let self else { return }
+            guard let darkBuffer else {
+                job.waitingForDark = false
+                self.finishSave(job)
+                return
+            }
+            let darkURL = url.deletingLastPathComponent().appendingPathComponent(PanoShot.darkName(for: name))
+            let darkImage = CIImage(cvPixelBuffer: darkBuffer)
+            self.writer.async {
+                let ok = self.writeJPEG(darkImage, to: darkURL)
+                DispatchQueue.main.async {
+                    if ok {
+                        job.shot.dark = true
+                        job.shot.darkRatio = ratio
+                    }
+                    job.waitingForDark = false
+                    self.finishSave(job)
+                }
+            }
+        }
+    }
+
+    /// One photo on its way to disk: the normal one, and maybe a darker one (plan C1). Main thread.
+    private final class SaveJob {
+        var shot: PanoShot
+        let index: Int
+        let url: URL
+        var normalOK: Bool?
+        var waitingForDark = false
+        init(shot: PanoShot, index: Int, url: URL) {
+            self.shot = shot
+            self.index = index
+            self.url = url
+        }
+    }
+
+    private func writeJPEG(_ image: CIImage, to url: URL) -> Bool {
+        do {
+            try ciContext.writeJPEGRepresentation(of: image, to: url, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                                  options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.92])
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// Called on the main thread when either photo of a job is done; the shot is listed once both are.
+    private func finishSave(_ job: SaveJob) {
+        guard let ok = job.normalOK, !job.waitingForDark else { return }
+        busy = false
+        // The stop this photo belongs to may have ended meanwhile.
+        guard job.url.deletingLastPathComponent().standardizedFileURL.path == folder.standardizedFileURL.path else { return }
+        guard ok else {
+            if job.shot.dark == true {
+                try? FileManager.default.removeItem(at: job.url.deletingLastPathComponent().appendingPathComponent(PanoShot.darkName(for: job.shot.file)))
+            }
+            targets[job.index].done = false
+            shotsTaken -= 1
+            paint(job.index)
+            return
+        }
+        shots.append(job.shot)
+        writeList()
+    }
+
+    /// Share of the photo's luma that is clipped, from a sparse sample of the camera image's first plane.
+    static func clippedShare(_ buffer: CVPixelBuffer) -> Double {
+        let format = CVPixelBufferGetPixelFormatType(buffer)
+        let full = format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
+        let video = format == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        guard full || video, CVPixelBufferGetPlaneCount(buffer) >= 1 else { return 0 }
+        CVPixelBufferLockBaseAddress(buffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddressOfPlane(buffer, 0) else { return 0 }
+        let w = CVPixelBufferGetWidthOfPlane(buffer, 0)
+        let h = CVPixelBufferGetHeightOfPlane(buffer, 0)
+        let rowBytes = CVPixelBufferGetBytesPerRowOfPlane(buffer, 0)
+        // Video range puts white at 235.
+        let level: UInt8 = full ? PanoramaStitcher.clipLevel : 230
+        let pointer = base.assumingMemoryBound(to: UInt8.self)
+        return PanoramaStitcher.clippedFraction(UnsafePointer(pointer), width: w, height: h, rowBytes: rowBytes,
+                                                step: 12, level: level)
+    }
+
+    // MARK: The darker photo (plan C1)
+
+    /// Takes a second photo about `darkStops` darker from where the phone is now, then puts the exposure back
+    /// exactly as it was. Calls `done` once on the main thread with the photo and how much darker it is, or nil
+    /// when it was skipped (the phone moved, the camera can't go darker, it didn't apply in time, or the stop
+    /// ended). Main thread; the exposure must already be locked (it is, after the first photo).
+    private func takeDarkPhoto(_ done: @escaping (CVPixelBuffer?, Double) -> Void) {
+        guard darkStep == nil, capturing, lastSpeed < Self.darkStillSpeed,
+              let device = ARWorldTrackingConfiguration.configurableCaptureDeviceForPrimaryCamera,
+              device.isExposureModeSupported(.custom) else { done(nil, 0); return }
+        let d0 = device.exposureDuration
+        let iso0 = device.iso
+        let seconds0 = CMTimeGetSeconds(d0)
+        guard seconds0.isFinite, seconds0 > 0, iso0 > 0 else { done(nil, 0); return }
+        let format = device.activeFormat
+        let factor = pow(2.0, Self.darkStops)
+        // Lower the ISO first (no change in motion blur); if it can't go low enough, shorten the exposure too.
+        let iso1: Float = max(format.minISO, iso0 / Float(factor))
+        let isoGain = Double(iso0 / iso1)
+        let rest = factor / isoGain
+        let minSeconds = CMTimeGetSeconds(format.minExposureDuration)
+        let seconds1 = max(minSeconds.isFinite ? minSeconds : 0, seconds0 / rest)
+        let ratio = (seconds0 * Double(iso0)) / (seconds1 * Double(iso1))
+        guard ratio >= 1.5 else { done(nil, 0); return }
+        let d1 = CMTime(seconds: seconds1, preferredTimescale: 1_000_000_000)
+        do { try device.lockForConfiguration() } catch { done(nil, 0); return }
+        let token = UUID()
+        darkStep = DarkStep(token: token, duration: d0, iso: iso0, mode: device.exposureMode, ratio: ratio, done: done)
+        device.setExposureModeCustom(duration: d1, iso: iso1) { [weak self] _ in
+            DispatchQueue.main.async { self?.darkApplied(token) }
+        }
+        device.unlockForConfiguration()
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.darkApplyTimeout) { [weak self] in
+            guard let self, let step = self.darkStep, step.token == token, !step.shooting else { return }
+            self.endDarkStep()          // didn't apply in time
+        }
+    }
+
+    /// The camera reports the darker exposure in effect: take the photo if the phone is still still.
+    private func darkApplied(_ token: UUID) {
+        guard var step = darkStep, step.token == token, !step.shooting else { return }
+        guard capturing, lastSpeed < Self.darkStillSpeed else { endDarkStep(); return }
+        step.shooting = true
+        darkStep = step
+        arView.session.captureHighResolutionFrame { [weak self] frame, _ in
+            DispatchQueue.main.async {
+                guard let self, let current = self.darkStep, current.token == token else { return }
+                let still = self.lastSpeed < Self.darkStillSpeed
+                self.endDarkStep(with: still ? frame?.capturedImage : nil)
+            }
+        }
+    }
+
+    /// Ends the darker photo (if one is under way): puts the exposure back, then reports to its caller. Safe to
+    /// call at any time; every exit path (stop, end of a stop, errors, the screen closing) goes through here.
+    private func endDarkStep(with photo: CVPixelBuffer? = nil) {
+        guard let step = darkStep else { return }
+        darkStep = nil
+        restoreExposure(step)
+        step.done(photo, photo == nil ? 0 : step.ratio)
+    }
+
+    /// Back to the exposure before the darker photo: the same duration and ISO, held fixed (the locked state the
+    /// first photo set). If the camera was on automatic, back to automatic.
+    private func restoreExposure(_ step: DarkStep) {
+        guard let device = ARWorldTrackingConfiguration.configurableCaptureDeviceForPrimaryCamera,
+              (try? device.lockForConfiguration()) != nil else { return }
+        if step.mode == .locked || step.mode == .custom {
+            device.setExposureModeCustom(duration: step.duration, iso: step.iso, completionHandler: nil)
+        } else if device.isExposureModeSupported(step.mode) {
+            device.exposureMode = step.mode
+        }
+        device.unlockForConfiguration()
     }
 
     /// Saved after every photo, so nothing is lost if the app is closed half way.
@@ -465,6 +662,8 @@ final class PanoramaCaptureModel: NSObject, ObservableObject, ARSessionDelegate 
     var isSaving: Bool { busy }
 
     private func setExposureLock(_ on: Bool) {
+        // A darker photo in progress is ended first, so it can't put its exposure back over this change.
+        if darkStep != nil { endDarkStep() }
         guard on != exposureLocked, let device = ARWorldTrackingConfiguration.configurableCaptureDeviceForPrimaryCamera else { return }
         do {
             try device.lockForConfiguration()
@@ -589,11 +788,13 @@ struct PanoramaCaptureView: View {
     @State private var building = false
     @State private var progress = 0.0
     @State private var step = "Stitching"
-    let project: ScanProject
+    /// Kept as state, like TourCaptureView's: the home screen makes a new project value (with a new id) every time
+    /// it redraws (for example after `store.save`), and this capture must stay with the one it started with.
+    @State private var project: ScanProject
     var onSaved: (ScanProject) -> Void
 
     init(project: ScanProject, onSaved: @escaping (ScanProject) -> Void) {
-        self.project = project
+        _project = State(initialValue: project)
         self.onSaved = onSaved
         let shots = ProjectStore.folder(for: project.id).appendingPathComponent(ProjectFile.panoShots, isDirectory: true)
         _model = StateObject(wrappedValue: PanoramaCaptureModel(folder: shots))
@@ -666,7 +867,7 @@ struct PanoramaCaptureView: View {
             model.stop()
             var p = project
             do {
-                let report = try await PanoramaBuilder.build(folder: store.folder(for: project)) { f, s in
+                let report = try await PanoramaBuilder.build(folder: store.folder(for: project), name: project.name) { f, s in
                     Task { @MainActor in progress = f; step = s }
                 }
                 p.summary = "360° · \(model.savedShots) photos · \(report.width) × \(report.width / 2)"
@@ -705,13 +906,15 @@ enum PanoramaBuilder {
     static var tourWidth: Int { ProcessInfo.processInfo.physicalMemory >= 6 << 30 ? 6144 : 4096 }
 
     /// A single 360 photo: PanoShots → panorama.jpg, thumbnail and report in the project folder.
-    static func build(folder: URL, refine: Bool = true, progress: @escaping (Double, String) -> Void) async throws -> Result {
+    /// `name` is the scan's name, for the floor disc (read from project.json when nil).
+    static func build(folder: URL, refine: Bool = true, name: String? = nil,
+                      progress: @escaping (Double, String) -> Void) async throws -> Result {
         try await Task.detached(priority: .userInitiated) {
             ProcessingMonitor.begin()
             defer { ProcessingMonitor.end() }
             let (image, result) = try stitch(shots: folder.appendingPathComponent(ProjectFile.panoShots, isDirectory: true),
                                              to: folder.appendingPathComponent(ProjectFile.panorama),
-                                             width: fullWidth, centreYaw: nil, refine: refine, progress: progress)
+                                             width: fullWidth, centreYaw: nil, refine: refine, label: name, progress: progress)
             writeThumbnail(image, to: folder.appendingPathComponent(ProjectFile.thumbnail))
             let text = "360 photo, stitched \(Date().formatted())\n\(result.report.summary)\n"
             try? text.write(to: folder.appendingPathComponent("processing.txt"), atomically: true, encoding: .utf8)
@@ -719,8 +922,17 @@ enum PanoramaBuilder {
         }.value
     }
 
-    /// Stitches the photos in `shots` (with their shots.json) and writes the panorama to `file`.
-    static func stitch(shots: URL, to file: URL, width: Int, centreYaw: Double?, refine: Bool,
+    /// Settings › 360 photos and tours › Floor: Off, Blur (default) or a disc with the scan's name (plan C2).
+    static let floorPatchKey = "panoFloorPatch"
+    static var floorPatch: PanoramaStitcher.FloorPatch {
+        let raw = UserDefaults.standard.string(forKey: floorPatchKey) ?? PanoramaStitcher.FloorPatch.blur.rawValue
+        return PanoramaStitcher.FloorPatch(rawValue: raw) ?? .blur
+    }
+
+    /// Stitches the photos in `shots` (with their shots.json) and writes the panorama to `file`. Used for single
+    /// 360 photos, every tour stop and retakes, so the settings below apply to all of them. `label` is the scan's
+    /// name for the floor disc; when nil it is read from the project.json above `shots`.
+    static func stitch(shots: URL, to file: URL, width: Int, centreYaw: Double?, refine: Bool, label: String? = nil,
                        progress: @escaping (Double, String) -> Void) throws -> (CGImage, Result) {
         let data = try Data(contentsOf: shots.appendingPathComponent(listName))
         let capture = try JSONDecoder().decode(PanoCapture.self, from: data)
@@ -728,11 +940,64 @@ enum PanoramaBuilder {
         options.width = width
         options.refine = refine
         options.centreYaw = centreYaw
+        options.fuseDark = PanoramaCaptureModel.brightWindows
+        options.floorPatch = floorPatch
+        if options.floorPatch == .disc {
+            options.floorLabel = labelImage(label ?? projectName(near: shots) ?? "")
+        }
         ProcessingMonitor.stage("360: stitching \(capture.shots.count) photos")
         let out = try PanoramaStitcher.stitch(folder: shots, shots: capture.shots, options: options, progress: progress)
         progress(0.98, "Saving")
         try PanoramaStitcher.writeJPEG(out.image, to: file)
         return (out.image, Result(width: width, report: out.report))
+    }
+
+    /// The scan's name from the nearest project.json in `folder` or up to three folders above it
+    /// (PanoShots, Stops/NN and Stops/NN-retake all sit below the project folder).
+    static func projectName(near folder: URL) -> String? {
+        var dir = folder
+        for _ in 0..<4 {
+            let info = dir.appendingPathComponent(ProjectFile.info)
+            if let data = try? Data(contentsOf: info), let project = try? JSONDecoder().decode(ScanProject.self, from: data) {
+                return project.name
+            }
+            dir = dir.deletingLastPathComponent()
+        }
+        return nil
+    }
+
+    /// White text on a clear square, for the floor disc. Nil for an empty name (a plain disc).
+    static func labelImage(_ text: String) -> CGImage? {
+        let name = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return nil }
+        let side: CGFloat = 512
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = false
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format)
+        let image = renderer.image { _ in
+            let style = NSMutableParagraphStyle()
+            style.alignment = .center
+            style.lineBreakMode = .byWordWrapping
+            var size: CGFloat = 96
+            var attributes: [NSAttributedString.Key: Any] = [:]
+            var box = CGRect.zero
+            // Shrink the text until it fits the square (at most about three lines).
+            while size >= 28 {
+                attributes = [.font: UIFont.systemFont(ofSize: size, weight: .semibold),
+                              .foregroundColor: UIColor(white: 1, alpha: 0.9),
+                              .paragraphStyle: style]
+                box = (name as NSString).boundingRect(with: CGSize(width: side, height: .greatestFiniteMagnitude),
+                                                      options: [.usesLineFragmentOrigin], attributes: attributes, context: nil)
+                if box.height <= side { break }
+                size -= 8
+            }
+            let height = min(side, ceil(box.height))
+            let rect = CGRect(x: 0, y: (side - height) / 2, width: side, height: height)
+            (name as NSString).draw(with: rect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+                                    attributes: attributes, context: nil)
+        }
+        return image.cgImage
     }
 
     /// The middle of the panorama (90° each way), small.
