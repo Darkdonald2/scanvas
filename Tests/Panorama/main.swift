@@ -5,6 +5,9 @@
 // 8 looking up, 8 looking down, one straight up and one straight down), each with a slightly different
 // brightness. Their directions are then knocked 0.5-1.2 degrees off, as ARKit's can be, and the stitcher must
 // (1) find the true directions again and (2) reproduce the scene.
+//
+// A second scene (plan C1) has a window 4x brighter than the normal exposure can hold, and checks bright-window
+// fusion.
 
 import Foundation
 import CoreGraphics
@@ -190,6 +193,189 @@ let source = CGImageSourceCreateWithURL(jpeg as CFURL, nil)!
 let meta = CGImageSourceCopyMetadataAtIndex(source, 0, nil)
 let projection = meta.flatMap { CGImageMetadataCopyStringValueWithPath($0, nil, "GPano:ProjectionType" as CFString) as String? }
 check(projection == "equirectangular", "saved JPEG is tagged as a 360 panorama")
+
+/// FNV-1a of an image's pixels. Printed so a run can be compared with one of an older stitcher (no dark photos and
+/// no floor patch must give exactly the same panorama as before plan C).
+func fnv(_ px: [UInt8]) -> UInt64 {
+    var h: UInt64 = 0xcbf29ce484222325
+    for b in px { h ^= UInt64(b); h = h &* 0x100000001b3 }
+    return h
+}
+print("HASH exact \(fnv(pixels(exact.image))) rough \(fnv(pixels(rough.image))) tuned \(fnv(pixels(tuned.image)))")
+
+// MARK: Scene B (plan C1)
+
+print("")
+print("Scene B: bright window")
+let windowLon = (30.0 * Double.pi / 180)...(75.0 * Double.pi / 180)
+let windowLat = (8.0 * Double.pi / 180)...(40.0 * Double.pi / 180)
+let floorColour = SIMD3<Double>(110, 100, 90)
+let blobDegrees = 14.0
+
+func lonLat(_ d: SIMD3<Double>) -> (Double, Double) { (atan2(d.x, -d.z), asin(max(-1, min(1, d.y)))) }
+
+/// Inside the window, or within `margin` radians of it.
+func nearWindow(_ lon: Double, _ lat: Double, margin: Double) -> Bool {
+    var l = lon
+    while l < windowLon.lowerBound - Double.pi { l += 2 * Double.pi }
+    while l > windowLon.upperBound + Double.pi { l -= 2 * Double.pi }
+    return l > windowLon.lowerBound - margin && l < windowLon.upperBound + margin
+        && lat > windowLat.lowerBound - margin && lat < windowLat.upperBound + margin
+}
+
+/// Stored value (0-255) of everything but the window: bright above the horizon, dark below, a plain floor.
+func sceneB(_ d: SIMD3<Double>) -> SIMD3<Double> {
+    let (lon, lat) = lonLat(d)
+    if lat < -50 * Double.pi / 180 {
+        let t: Double = 6 * sin(lon * 40) * sin(lat * 40)
+        return floorColour + SIMD3<Double>(t, t, t)
+    }
+    let base = scene(d) * 0.25
+    let lift: Double = lat >= 0 ? 150 : 30
+    return base + SIMD3<Double>(lift, lift, lift)
+}
+
+/// Light (normal photo's white = 1). The window is 1.2-3.6: clipped in the normal photo, held by one 4x darker.
+func radianceB(_ d: SIMD3<Double>) -> SIMD3<Double> {
+    let (lon, lat) = lonLat(d)
+    if nearWindow(lon, lat, margin: 0) {
+        let i = Int(floor(lon / (Double.pi / 90))), j = Int(floor(lat / (Double.pi / 90)))
+        let stripes: Double = 0.5 + 0.5 * sin(lon * 70) * sin(lat * 70)
+        let t: Double = 0.5 * cellHash(i, j, 5) + 0.5 * stripes
+        let L: Double = 1.2 + 2.4 * t
+        return SIMD3<Double>(L, L * 0.97, L * 0.92)
+    }
+    let v = sceneB(d) / 255
+    return SIMD3<Double>(pow(max(0, v.x), 2.2), pow(max(0, v.y), 2.2), pow(max(0, v.z), 2.2))
+}
+
+func store(_ L: Double, _ gain: Double) -> UInt8 { UInt8(max(0, min(255, 255 * pow(max(0, L), 1 / 2.2) * gain)).rounded()) }
+
+print("Rendering \(layout.count) photos, with a 2-stop darker copy where more than 8% is clipped…")
+var shotsB: [PanoShot] = []
+let blobCos = cos(blobDegrees * Double.pi / 180)
+for (n, R) in truth.enumerated() {
+    let gain = 0.92 + 0.16 * random()
+    var normal = [UInt8](repeating: 255, count: W * H * 4)
+    var dark = [UInt8](repeating: 255, count: W * H * 4)
+    var luma = [UInt8](repeating: 0, count: W * H)
+    for v in 0..<H {
+        for u in 0..<W {
+            var L = SIMD3<Double>(repeating: 0)
+            for (du, dv) in [(-0.25, -0.25), (0.25, -0.25), (-0.25, 0.25), (0.25, 0.25)] {
+                let k = SIMD3<Double>((Double(u) + du - cx) / F, -(Double(v) + dv - cy) / F, -1)
+                let d = simd_normalize(R * k)
+                // The photographer's feet: a dark blob straight down, in the photos only.
+                if -d.y > blobCos { L += SIMD3<Double>(0.002, 0.002, 0.002); continue }
+                L += radianceB(d)
+            }
+            L /= 4
+            let p = (v * W + u) * 4
+            for c in 0..<3 {
+                normal[p + c] = store(L[c], gain)
+                dark[p + c] = store(L[c] / 4, gain)
+            }
+            let y: Double = 0.299 * Double(normal[p]) + 0.587 * Double(normal[p + 1]) + 0.114 * Double(normal[p + 2])
+            luma[v * W + u] = UInt8(min(255, y.rounded()))
+        }
+    }
+    let name = String(format: "b_%02d.png", n)
+    writePNG(normal, W, H, folder.appendingPathComponent(name))
+    var s = PanoShot(file: name, width: W, height: H, fx: F, fy: F, cx: cx, cy: cy, rotation: [Double](repeating: 0, count: 9))
+    s.matrix = R
+    let clipped: Double = luma.withUnsafeBufferPointer {
+        PanoramaStitcher.clippedFraction($0.baseAddress!, width: W, height: H, rowBytes: W, step: 4)
+    }
+    if clipped > PanoramaStitcher.brightClipShare {
+        writePNG(dark, W, H, folder.appendingPathComponent(PanoShot.darkName(for: name)))
+        s.dark = true
+        s.darkRatio = 4
+    }
+    shotsB.append(s)
+}
+let darkCount = shotsB.filter { $0.dark == true }.count
+print("photos with a darker copy: \(darkCount)")
+check(darkCount >= 2 && darkCount < shotsB.count, "only the photos facing the window get a darker copy")
+check(PanoShot.darkName(for: "shot_03.jpg") == "shot_03_dark.jpg", "dark photo file name")
+
+// Old captures: shots.json without the new fields must still load, and new ones round-trip.
+let oldJSON = "{\"version\":1,\"created\":0,\"shots\":[{\"file\":\"shot_00.jpg\",\"width\":4,\"height\":3,\"fx\":1,\"fy\":1,\"cx\":1,\"cy\":1,\"rotation\":[1,0,0,0,1,0,0,0,1]}]}"
+let oldCapture = try? JSONDecoder().decode(PanoCapture.self, from: Data(oldJSON.utf8))
+check(oldCapture?.shots.first?.dark == nil, "shots.json from before plan C still loads")
+let roundTrip = try? JSONDecoder().decode(PanoCapture.self, from: JSONEncoder().encode(PanoCapture(shots: shotsB)))
+check(roundTrip?.shots.filter { $0.dark == true }.count == darkCount, "dark flags survive shots.json")
+
+var optionsB = PanoramaStitcher.Options()
+optionsB.width = outW
+optionsB.refine = false
+let noDarkShots: [PanoShot] = shotsB.map { var s = $0; s.dark = nil; s.darkRatio = nil; return s }
+
+print("Stitching scene B: with darker copies, without, and with them switched off…")
+let fused = try PanoramaStitcher.stitch(folder: folder, shots: shotsB, options: optionsB)
+let plain = try PanoramaStitcher.stitch(folder: folder, shots: noDarkShots, options: optionsB)
+var optionsOff = optionsB
+optionsOff.fuseDark = false
+let switchedOff = try PanoramaStitcher.stitch(folder: folder, shots: shotsB, options: optionsOff)
+let pxFused = pixels(fused.image), pxPlain = pixels(plain.image)
+print(fused.report.summary)
+
+check(fused.report.darkPhotos == darkCount && fused.report.darkRejected == 0, "every darker copy was used")
+check(pixels(switchedOff.image) == pxPlain, "with the setting off, dark photos change nothing (bit for bit)")
+
+func latOf(_ y: Int) -> Double { Double.pi / 2 - (Double(y) + 0.5) / Double(outH) * Double.pi }
+func lonOf(_ x: Int, yaw: Double) -> Double { (Double(x) + 0.5) / Double(outW) * 2 * Double.pi - Double.pi + yaw }
+func dirOf(_ lon: Double, _ lat: Double) -> SIMD3<Double> { SIMD3<Double>(cos(lat) * sin(lon), sin(lat), -cos(lat) * cos(lon)) }
+func lumaOf(_ px: [UInt8], _ p: Int) -> Double { 0.299 * Double(px[p]) + 0.587 * Double(px[p + 1]) + 0.114 * Double(px[p + 2]) }
+
+/// Mean difference from scene B away from the poles and the window (with a margin for the blend).
+func compareB(_ px: [UInt8]) -> Double {
+    var total = 0.0, n = 0.0
+    for y in stride(from: 0, to: outH, by: 2) {
+        let lat = latOf(y)
+        guard abs(lat) < 75 * Double.pi / 180 else { continue }
+        for x in stride(from: 0, to: outW, by: 2) {
+            let lon = lonOf(x, yaw: yaw0)
+            guard !nearWindow(lon, lat, margin: 6 * Double.pi / 180) else { continue }
+            let s = sceneB(dirOf(lon, lat))
+            let p = (y * outW + x) * 4
+            let e: Double = (abs(Double(px[p]) - s.x) + abs(Double(px[p + 1]) - s.y) + abs(Double(px[p + 2]) - s.z)) / 3
+            total += e; n += 1
+        }
+    }
+    return total / n
+}
+
+/// Inside the window (3° in from its edges): standard deviation of the panorama and its correlation with the light.
+func windowDetail(_ px: [UInt8]) -> (std: Double, corr: Double) {
+    var a: [Double] = [], b: [Double] = []
+    for y in 0..<outH {
+        let lat = latOf(y)
+        for x in stride(from: 0, to: outW, by: 1) {
+            let lon = lonOf(x, yaw: yaw0)
+            guard nearWindow(lon, lat, margin: -3 * Double.pi / 180) else { continue }
+            let L = radianceB(dirOf(lon, lat))
+            a.append(lumaOf(px, (y * outW + x) * 4))
+            b.append(0.299 * L.x + 0.587 * L.y + 0.114 * L.z)
+        }
+    }
+    let n = Double(a.count)
+    let ma = a.reduce(0, +) / n, mb = b.reduce(0, +) / n
+    var sab = 0.0, saa = 0.0, sbb = 0.0
+    for k in 0..<a.count { sab += (a[k] - ma) * (b[k] - mb); saa += (a[k] - ma) * (a[k] - ma); sbb += (b[k] - mb) * (b[k] - mb) }
+    return ((saa / n).squareRoot(), saa > 0 && sbb > 0 ? sab / (saa * sbb).squareRoot() : 0)
+}
+
+let detailFused = windowDetail(pxFused), detailPlain = windowDetail(pxPlain)
+let eFused = compareB(pxFused), ePlain = compareB(pxPlain)
+print(String(format: "window: spread %.1f, follows the scene %.2f with darker copies; spread %.1f, %.2f without",
+             detailFused.std, detailFused.corr, detailPlain.std, detailPlain.corr))
+print(String(format: "difference from the scene outside the window: %.1f with darker copies, %.1f without", eFused, ePlain))
+check(detailFused.corr > 0.7, "the window keeps its detail with darker copies")
+check(detailFused.std > 3 && detailFused.corr > detailPlain.corr + 0.3, "and it is lost without them (clipped)")
+check(eFused < 12 && ePlain < 12, "outside the window the panorama still matches the scene")
+let gainsOK = fused.report.gains.allSatisfy { g in [g.x, g.y, g.z].allSatisfy { $0 > 0.85 && $0 < 1.18 } }
+check(!fused.report.gains.isEmpty && gainsOK, "brightness matching still works with fused photos")
+
 
 try? FileManager.default.removeItem(at: folder)
 if failures > 0 {

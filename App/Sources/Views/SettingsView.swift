@@ -20,6 +20,7 @@ struct SettingsView: View {
     @AppStorage(Tour.pathLinksKey) private var tourPathLinks = true
     @AppStorage(Tour.floorsKey) private var tourFloors = true
     @AppStorage(Tour.worldMapKey) private var tourWorldMap = true
+    @AppStorage(PanoramaCaptureModel.brightWindowsKey) private var panoBrightWindows = true
 
     var body: some View {
         NavigationStack {
@@ -48,6 +49,11 @@ struct SettingsView: View {
                     Toggle("Coverage view", isOn: $coverageView)
                 } header: { Text("Space scans") } footer: {
                     Text("Photo textures: takes photos while you scan and wraps the mesh in them afterwards. Smooth mesh: removes LiDAR bumps and noise. Fill small holes: closes small flat gaps in the mesh (up to 25 cm across); they take the colour around them. Lock exposure: keeps brightness and colour the same in every photo so walls don't look patchy; turn it off if you walk between very bright and very dark areas. Capture warnings: tells you to move more slowly, closer or further away, or that it's too dark (with a torch switch), and skips photos taken while moving too fast. Coverage view: tints the mesh green where it is well photographed and amber where weakly, and leaves what is not photographed yet clear (the eye button hides it during a scan); with it on, Finish first shows how much is well photographed when a lot is not. Turn photo textures off for very long scans to save memory.")
+                }
+                Section {
+                    Toggle("Bright windows (two exposures)", isOn: $panoBrightWindows)
+                } header: { Text("360 photos and tours") } footer: {
+                    Text("Bright windows: where a photo is more than a little blown out, a second, darker one is taken from the same direction (hold still a moment longer) and the two are combined, so windows keep their view. Switching it off also makes Stitch again ignore darker photos already taken, to compare.")
                 }
                 Section {
                     Toggle("Links follow the walked path", isOn: $tourPathLinks)
