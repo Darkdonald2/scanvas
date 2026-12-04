@@ -153,6 +153,9 @@ enum PipeExport {
             case .pts:
                 guard let mesh else { continue }
                 try MeshFormats.pts(mesh, floor: survey.floorY, to: url)
+            case .e57:
+                guard let mesh else { continue }
+                try MeshFormats.e57(mesh, floor: survey.floorY, name: project.name, to: url)
             default:
                 continue
             }
