@@ -256,7 +256,18 @@ final class CoverageOverlay {
     private func mesh(_ part: OverlayPart) -> MeshResource? {
         var d = MeshDescriptor(name: "coverage")
         d.positions = MeshBuffers.Positions(part.positions)
-        d.primitives = .triangles(part.indices)
+        // Each triangle is sent in both winding orders, so the tint shows whichever way RealityKit takes ARKit's
+        // faces to point (only the side facing the camera is drawn, so nothing is blended twice).
+        var both: [UInt32] = part.indices
+        both.reserveCapacity(part.indices.count * 2)
+        var k = 0
+        while k + 2 < part.indices.count {
+            both.append(part.indices[k])
+            both.append(part.indices[k + 2])
+            both.append(part.indices[k + 1])
+            k += 3
+        }
+        d.primitives = .triangles(both)
         do {
             return try MeshResource.generate(from: [d])
         } catch {
