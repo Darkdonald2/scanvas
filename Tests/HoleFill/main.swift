@@ -354,7 +354,7 @@ do {
 
 print("9. 100k-triangle grid with 50 holes")
 do {
-    // 224 × 224 cells of 2 cm (100 352 triangles); 2 × 2-cell holes every 30 cells, the first 50 of them.
+    // 226 × 226 cells of 2 cm (102 152 triangles before the holes, 101 752 after); 2 × 2-cell holes every 30 cells, the first 50 of them.
     var holes = Set<SIMD2<Int32>>()
     outer: for a in 0..<7 {
         for b in 0..<8 {
@@ -362,7 +362,7 @@ do {
             holes.insert(SIMD2<Int32>(Int32(10 + 30 * a), Int32(10 + 30 * b)))
         }
     }
-    var m = grid(cols: 224, rows: 224, spacing: 0.02) { i, j, _ in
+    var m = grid(cols: 226, rows: 226, spacing: 0.02) { i, j, _ in
         let hi = Int32(i - i % 2), hj = Int32(j - j % 2)
         return !holes.contains(SIMD2<Int32>(hi, hj))
     }
