@@ -45,6 +45,12 @@ targets:
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
           NSAllowsArbitraryLoads: true
+        # Plan E2: Space processing continues in a background processing task when iOS allows it. The identifier
+        # follows the bundle identifier (overridden for TestFlight); the app derives the same one at run time.
+        UIBackgroundModes:
+          - processing
+        BGTaskSchedulerPermittedIdentifiers:
+          - $(PRODUCT_BUNDLE_IDENTIFIER).processing
     settings:
       base:
         # Change "yourname" to something unique to you before running on an iPhone.

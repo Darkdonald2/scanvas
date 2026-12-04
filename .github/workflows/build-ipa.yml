@@ -74,6 +74,12 @@ jobs:
         run: |
           swiftc -O -wmo App/Sources/Process/HoleFill.swift Tests/HoleFill/main.swift -o hole-fill-test
           ./hole-fill-test
+      # Resumable Space processing (plan E2): processing.json, the next-step decision and the keyframe and camera
+      # files are plain Foundation (see Tests/ProcessingState/main.swift).
+      - name: Test the processing state and files
+        run: |
+          swiftc -O App/Sources/Process/ProcessingState.swift Tests/ProcessingState/main.swift -o processing-state-test
+          ./processing-state-test
       - name: Build
         run: bash make-ipa.command
       # The tour web export (plan B3) reads its page from the app bundle: check it was copied in with its marker.

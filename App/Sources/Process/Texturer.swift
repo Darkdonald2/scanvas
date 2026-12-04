@@ -21,12 +21,16 @@ enum Texturer {
 
     /// `keyframes` is emptied once their small images and depth are no longer needed, so that memory is free
     /// before the large texture pages are drawn.
+    /// `fullResolution` and `compact` default to today's Settings; a resumed run (plan E2) passes the ones the scan
+    /// was finished with, since the photos on disk were taken at that size.
     static func build(mesh: MeshData, keyframes: inout [Keyframe], photos: URL, output folder: URL,
+                      fullResolution: Bool? = nil, compact compactSetting: Bool? = nil,
                       progress: (Progress) -> Void) throws -> TexturedMesh {
         var frames = keyframes.filter { FileManager.default.fileExists(atPath: photos.appendingPathComponent(Keyframe.photoName($0.photo)).path) }
         let triCount = mesh.triangleCount
         guard !frames.isEmpty, triCount > 0 else { return TexturedMesh() }
-        let W = Float(Keyframe.photoWidth), H = Float(Keyframe.photoHeight)
+        let full = fullResolution ?? Keyframe.fullResolution
+        let W = Float(Keyframe.widthOfPhoto(full: full)), H = Float(Keyframe.heightOfPhoto(full: full))
         let k = W / Float(Keyframe.width)               // keyframe → photo pixel scale
         let dw = Keyframe.width, dh = Keyframe.height
         let flip: Float = SceneExport.facesTowardNormals(mesh) ? 1 : -1
@@ -241,7 +245,7 @@ enum Texturer {
             while parent[Int(c)] != r { let next = parent[Int(c)]; parent[Int(c)] = r; c = next }
             return r
         }
-        let compact = compactCharts
+        let compact = compactSetting ?? compactCharts
         for t in 0..<triCount where compact && choice[t] >= 0 {
             for nb in neighbours(t) where nb >= 0 && choice[Int(nb)] == choice[t] {
                 let a = root(Int32(t)), b = root(nb)
