@@ -328,11 +328,14 @@ struct TourCaptureView: View {
                             .background(.ultraThinMaterial, in: Capsule())
                     }
                     .padding()
-                    Text(message).font(.callout.weight(.semibold)).multilineTextAlignment(.center)
-                        .padding(.horizontal, 14).padding(.vertical, 8)
-                        .background(warning ? AnyShapeStyle(.orange.opacity(0.9)) : AnyShapeStyle(.ultraThinMaterial),
-                                    in: RoundedRectangle(cornerRadius: 14))
-                        .padding(.horizontal)
+                    HStack(spacing: 8) {
+                        Text(message).font(.callout.weight(.semibold)).multilineTextAlignment(.center)
+                            .padding(.horizontal, 14).padding(.vertical, 8)
+                            .background(warning ? AnyShapeStyle(.orange.opacity(0.9)) : AnyShapeStyle(.ultraThinMaterial),
+                                        in: RoundedRectangle(cornerRadius: 14))
+                        PanoGuide.TorchSwitch(model: model)
+                    }
+                    .padding(.horizontal)
                     if phase == .capturing {
                         HStack { SpotGuide(model: model); Spacer() }.padding(.horizontal)
                     }
@@ -390,11 +393,13 @@ struct TourCaptureView: View {
     }
 
     private var warning: Bool {
-        phase == .capturing ? (model.moved || model.tooFast) : !model.tracking
+        let usual: Bool = phase == .capturing ? (model.moved || model.tooFast) : !model.tracking
+        return usual || PanoGuide.dark(model)
     }
 
     private var message: String {
         if phase == .capturing { return PanoGuide.message(model) }
+        if PanoGuide.dark(model) { return PanoGuide.darkMessage }
         if !model.tracking { return "Move the phone around a little so it can work out where it is" }
         if tour.stops.isEmpty { return "Stand where you want the first 360, then tap Capture 360 here" }
         return "Walk to the next spot, then capture again. A stop every few steps, and one in each doorway, makes the tour easy to walk through."

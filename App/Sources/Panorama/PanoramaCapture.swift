@@ -62,6 +62,10 @@ final class PanoramaCaptureModel: NSObject, ObservableObject, ARSessionDelegate 
     @Published private(set) var spotOffset: SIMD3<Float>?
     private var lastOffsetTime: TimeInterval = 0
     @Published private(set) var tooFast = false
+    /// Plan E3: ARKit's light estimate is low (see `LowLightGate`), and whether the torch is on.
+    @Published private(set) var tooDark = false
+    @Published private(set) var torchOn = false
+    private var lowLight = LowLightGate()
     @Published var errorMessage: String?
 
     let arView = ARView(frame: .zero, cameraMode: .ar, automaticallyConfigureSession: false)
@@ -207,8 +211,18 @@ final class PanoramaCaptureModel: NSObject, ObservableObject, ARSessionDelegate 
     }
 
     func stop() {
+        setTorch(false)
         setExposureLock(false)
         arView.session.pause()
+    }
+
+    /// Plan E3. Main thread. The first photo of a 360 locks exposure; switching the torch after that unlocks it,
+    /// so the next photo locks it again for the new light (earlier photos keep theirs; the stitcher evens out
+    /// brightness between photos).
+    func setTorch(_ on: Bool) {
+        guard on != torchOn, Torch.set(on) else { return }
+        torchOn = on
+        if exposureLocked && capturing { setExposureLock(false) }
     }
 
     // MARK: Directions
@@ -246,6 +260,9 @@ final class PanoramaCaptureModel: NSObject, ObservableObject, ARSessionDelegate 
 
     func session(_ session: ARSession, didUpdate frame: ARFrame) {
         let now = frame.timestamp
+        // Read before the tracking check: in the dark tracking is often limited, and that is when this matters.
+        let intensity: Double? = frame.lightEstimate.map { Double($0.ambientIntensity) }
+        if lowLight.update(intensity, at: now) { tooDark = lowLight.dark }
         guard case .normal = frame.camera.trackingState else {
             alignedSince = nil
             if hold != 0 { hold = 0 }
@@ -456,13 +473,28 @@ final class PanoramaCaptureModel: NSObject, ObservableObject, ARSessionDelegate 
 /// The on-screen guidance shared by the 360 photo and tour capture screens.
 enum PanoGuide {
     static func message(_ model: PanoramaCaptureModel) -> String {
-        if !model.started { return "Hold the phone upright and move it a little to start" }
+        if !model.started { return dark(model) ? darkMessage : "Hold the phone upright and move it a little to start" }
         if model.moved { return "Bring the phone back to the spot: move the dot into the ring" }
         if model.tooFast { return "Turn more slowly" }
+        if dark(model) && !model.allDone { return darkMessage }
         if model.allDone { return "All done" }
         if model.arrow != nil { return "Turn toward the yellow dot" }
         if model.shotsTaken == 0 { return "Put the yellow dot in the circle and hold still" }
         return "Next dot. Turn around your phone, not your body, for the best result"
+    }
+
+    /// Plan E3: shown in the guide message while it's too dark and the torch is off.
+    static let darkMessage = "Too dark for good photos"
+    static func dark(_ model: PanoramaCaptureModel) -> Bool { model.tooDark && !model.torchOn }
+
+    /// The torch switch beside the guide message: shown while it's too dark, and kept while the torch is on.
+    struct TorchSwitch: View {
+        @ObservedObject var model: PanoramaCaptureModel
+        var body: some View {
+            if Torch.isAvailable && (model.tooDark || model.torchOn) {
+                TorchButton(on: model.torchOn) { model.setTorch(!model.torchOn) }
+            }
+        }
     }
 
     struct Reticle: View {
@@ -573,10 +605,13 @@ struct PanoramaCaptureView: View {
                             .background(.ultraThinMaterial, in: Capsule())
                     }
                     .padding()
-                    Text(message).font(.callout.weight(.semibold)).multilineTextAlignment(.center)
-                        .padding(.horizontal, 14).padding(.vertical, 8)
-                        .background(warning ? AnyShapeStyle(.orange.opacity(0.9)) : AnyShapeStyle(.ultraThinMaterial), in: Capsule())
-                        .padding(.horizontal)
+                    HStack(spacing: 8) {
+                        Text(message).font(.callout.weight(.semibold)).multilineTextAlignment(.center)
+                            .padding(.horizontal, 14).padding(.vertical, 8)
+                            .background(warning ? AnyShapeStyle(.orange.opacity(0.9)) : AnyShapeStyle(.ultraThinMaterial), in: Capsule())
+                        PanoGuide.TorchSwitch(model: model)
+                    }
+                    .padding(.horizontal)
                     HStack { SpotGuide(model: model); Spacer() }.padding(.horizontal)
                     Spacer()
                     Button { finish() } label: {
@@ -606,7 +641,7 @@ struct PanoramaCaptureView: View {
         } message: { Text(model.errorMessage ?? "") }
     }
 
-    private var warning: Bool { model.moved || model.tooFast }
+    private var warning: Bool { model.moved || model.tooFast || PanoGuide.dark(model) }
     private var message: String { PanoGuide.message(model) }
     private var reticle: some View { PanoGuide.Reticle(model: model) }
 

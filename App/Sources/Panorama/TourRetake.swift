@@ -177,11 +177,14 @@ struct TourRetakeView: View {
                             .background(.ultraThinMaterial, in: Capsule())
                     }
                     .padding()
-                    Text(message).font(.callout.weight(.semibold)).multilineTextAlignment(.center)
-                        .padding(.horizontal, 14).padding(.vertical, 8)
-                        .background(warning ? AnyShapeStyle(.orange.opacity(0.9)) : AnyShapeStyle(.ultraThinMaterial),
-                                    in: RoundedRectangle(cornerRadius: 14))
-                        .padding(.horizontal)
+                    HStack(spacing: 8) {
+                        Text(message).font(.callout.weight(.semibold)).multilineTextAlignment(.center)
+                            .padding(.horizontal, 14).padding(.vertical, 8)
+                            .background(warning ? AnyShapeStyle(.orange.opacity(0.9)) : AnyShapeStyle(.ultraThinMaterial),
+                                        in: RoundedRectangle(cornerRadius: 14))
+                        PanoGuide.TorchSwitch(model: model)
+                    }
+                    .padding(.horizontal)
                     if phase == .capturing {
                         HStack { SpotGuide(model: model); Spacer() }.padding(.horizontal)
                     } else {
@@ -221,11 +224,13 @@ struct TourRetakeView: View {
     }
 
     private var warning: Bool {
-        phase == .capturing ? (model.moved || model.tooFast) : !model.tracking
+        let usual: Bool = phase == .capturing ? (model.moved || model.tooFast) : !model.tracking
+        return usual || PanoGuide.dark(model)
     }
 
     private var message: String {
         if phase == .capturing { return PanoGuide.message(model) }
+        if PanoGuide.dark(model) { return PanoGuide.darkMessage }
         if !model.tracking { return "Move the phone around a little so it can work out where it is" }
         if reference == nil && referenceLoaded {
             return "Stand on the spot where stop \(stopNumber) was taken. Its old panorama couldn't be shown, so face the way you faced the first time."

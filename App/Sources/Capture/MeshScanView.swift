@@ -223,7 +223,8 @@ struct MeshScanView: View {
 }
 
 /// Capture warnings on the Space scan screen: one banner at a time, tracking problems first, then
-/// "Move more slowly", then distance ("Move closer", "Too close"). Same capsule style as the 360 guide.
+/// "Move more slowly", then distance ("Move closer", "Too close"), then "Too dark for good photos" (with a torch
+/// switch, which stays on screen while the torch is on). Same capsule style as the 360 guide.
 struct CaptureWarningBanner: View {
     @ObservedObject var scanner: MeshScanner
 
@@ -232,11 +233,22 @@ struct CaptureWarningBanner: View {
             if let msg = scanner.trackingMessage {
                 banner(msg, symbol: "exclamationmark.triangle.fill", colour: .orange)
             } else if let warning = scanner.captureWarning {
-                banner(warning.message, symbol: warning.symbol, colour: warning == .tooFast ? .red : .orange)
+                HStack(spacing: 8) {
+                    banner(warning.message, symbol: warning.symbol, colour: warning == .tooFast ? .red : .orange)
+                    if warning == .tooDark && Torch.isAvailable { torch }
+                }
             }
+            // Once on, the switch stays reachable after the "Too dark" banner has gone (or a higher one shows).
+            if scanner.torchOn && !darkBannerShown { torch }
         }
         .animation(.easeInOut(duration: 0.2), value: scanner.captureWarning)
         .animation(.easeInOut(duration: 0.2), value: scanner.trackingMessage)
+    }
+
+    private var darkBannerShown: Bool { scanner.trackingMessage == nil && scanner.captureWarning == .tooDark }
+
+    private var torch: some View {
+        TorchButton(on: scanner.torchOn) { scanner.setTorch(!scanner.torchOn) }
     }
 
     private func banner(_ text: String, symbol: String, colour: Color) -> some View {
