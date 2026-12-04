@@ -4,6 +4,7 @@ import simd
 enum ExportFormat: String, CaseIterable, Identifiable {
     case pipeReport, pipeDXF, pipeIFC, pipeCSV, pipePNG
     case dxfPlan, dxf3D, ifc, pdfPlan, pngPlan, obj, usdz, roomPlanUSDZ, glb, stl, ply, pts, xyz, csv
+    case tourWeb
 
     var id: String { rawValue }
 
@@ -28,6 +29,7 @@ enum ExportFormat: String, CaseIterable, Identifiable {
         case .pipeIFC: return "Pipes · IFC (Revit)"
         case .pipeCSV: return "Pipe schedule · CSV"
         case .pipePNG: return "Pipe plan · PNG"
+        case .tourWeb: return "Web tour (zip)"
         }
     }
 
@@ -52,6 +54,7 @@ enum ExportFormat: String, CaseIterable, Identifiable {
         case .pipeIFC: return "Revit / BIM: each segment as a pipe (IfcFlowSegment) with size, fall and invert levels, grouped by system."
         case .pipeCSV: return "Every point with X, Y, level, invert, chainage and the fall to the next point."
         case .pipePNG: return "Plan image for messages."
+        case .tourWeb: return "A web page with every stitched stop, the floor arrows and a map. Unzip it and open index.html in any browser, or put the folder on any website. Nothing is sent anywhere."
         }
     }
 
@@ -73,6 +76,7 @@ enum ExportFormat: String, CaseIterable, Identifiable {
         case .pipeDXF: return "dxf"
         case .pipeIFC: return "ifc"
         case .pipePNG: return "png"
+        case .tourWeb: return "zip"
         }
     }
 
@@ -87,6 +91,7 @@ enum ExportFormat: String, CaseIterable, Identifiable {
         case .pipeDXF, .pipeIFC: return "-pipes"
         case .pipeCSV: return "-schedule"
         case .pipePNG: return "-plan"
+        case .tourWeb: return "-web"
         default: return ""
         }
     }
@@ -94,15 +99,17 @@ enum ExportFormat: String, CaseIterable, Identifiable {
     static func available(for kind: ScanKind, hasRoomPlanUSDZ: Bool) -> [ExportFormat] {
         switch kind {
         case .room:
-            return allCases.filter { $0 != .roomPlanUSDZ || hasRoomPlanUSDZ }
+            return allCases.filter { $0 != .tourWeb && ($0 != .roomPlanUSDZ || hasRoomPlanUSDZ) }
         case .space:
             return [.dxfPlan, .dxf3D, .ifc, .pdfPlan, .pngPlan, .obj, .usdz, .glb, .stl, .ply, .pts, .xyz, .csv]
         case .object:
             return [.usdz, .obj, .glb, .stl, .ply, .dxf3D, .ifc, .pts, .xyz, .csv]
         case .pipe:
             return [.pipeReport, .pipeDXF, .pipeIFC, .pipeCSV, .pipePNG, .obj, .usdz, .glb, .ply, .pts]
-        case .panorama, .tour:
+        case .panorama:
             return []          // shared straight from its own page
+        case .tour:
+            return [.tourWeb]
         }
     }
 
@@ -132,6 +139,12 @@ enum Exporter {
         if project.kind == .pipe {
             return try PipeExport.export(project: project, folder: folder, formats: formats, options: options,
                                          outDir: outDir, safeName: safeName, progress: progress)
+        }
+        if project.kind == .tour {
+            guard formats.contains(.tourWeb) else { return [] }
+            let zip = try TourWebExport.export(name: project.name, folder: folder, outDir: outDir,
+                                               safeName: safeName, progress: progress)
+            return [zip]
         }
 
         let plan: PlanModel? = (try? Data(contentsOf: folder.appendingPathComponent(ProjectFile.plan)))
@@ -246,7 +259,7 @@ enum Exporter {
                 try MeshFormats.pts(mesh, floor: floor, to: url)
             case .xyz:
                 try MeshFormats.xyz(mesh, floor: floor, to: url)
-            case .pipeReport, .pipeDXF, .pipeIFC, .pipeCSV, .pipePNG:
+            case .pipeReport, .pipeDXF, .pipeIFC, .pipeCSV, .pipePNG, .tourWeb:
                 continue
             case .csv:
                 var text = ""

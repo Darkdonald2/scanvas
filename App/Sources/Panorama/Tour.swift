@@ -647,6 +647,7 @@ struct TourDetailView: View {
     @State private var deleteStop: Int? = nil
     @State private var retake: RetakeRequest? = nil
     @State private var note: String? = nil
+    @State private var showExport = false
 
     private struct RetakeRequest: Identifiable {
         var id: Int            // the stop's id
@@ -697,6 +698,9 @@ struct TourDetailView: View {
             .alert("Tour", isPresented: Binding(get: { note != nil }, set: { if !$0 { note = nil } })) {
                 Button("OK", role: .cancel) {}
             } message: { Text(note ?? "") }
+            .sheet(isPresented: $showExport) {
+                ExportView(project: current, sectionHeight: 1.2).environmentObject(store)
+            }
     }
 
     private var viewer: some View {
@@ -751,6 +755,9 @@ struct TourDetailView: View {
                     Button { Task { await stitch(force: false) } } label: { Label("Stitch missing stops", systemImage: "wand.and.stars") }
                     Button { Task { await stitch(force: true) } } label: { Label("Stitch everything again", systemImage: "arrow.triangle.2.circlepath") }
                     Button { showReport = true } label: { Label("Processing details", systemImage: "info.circle") }
+                    if nav.hasPanoramas {
+                        Button { showExport = true } label: { Label("Share as web page", systemImage: "globe") }
+                    }
                 } label: { Image(systemName: "ellipsis.circle") }
                 .disabled(building)
             }

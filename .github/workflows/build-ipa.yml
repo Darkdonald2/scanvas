@@ -53,6 +53,12 @@ jobs:
           ./coverage-overlay-test
       - name: Build
         run: bash make-ipa.command
+      # The tour web export (plan B3) reads its page from the app bundle: check it was copied in with its marker.
+      # The page itself is tested in a browser by Tests/TourViewer/run.js (Playwright; not run here).
+      - name: Check the tour viewer page is bundled
+        run: |
+          unzip -l Scanvas.ipa | grep -q "Payload/Scanvas.app/TourViewer.html"
+          test "$(unzip -p Scanvas.ipa Payload/Scanvas.app/TourViewer.html | grep -c 'TOUR_DATA\*/null')" -eq 1
       - name: Report compile errors
         if: failure()
         run: grep -E "error:" build/xcodebuild.log | sort -u | head -50 | sed 's/^/::error::/' || true

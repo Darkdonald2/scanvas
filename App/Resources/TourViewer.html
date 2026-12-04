@@ -1,0 +1,442 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Tour</title>
+<!-- Scanvas tour viewer. Self-contained: no network requests. Scanvas writes the tour into this page when it
+     exports (see TOUR below), and the stop panoramas sit next to it in stops/NN.jpg. -->
+<style>
+html, body { margin: 0; height: 100%; background: #000; color: #fff; overflow: hidden;
+  font: 14px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+#view { position: fixed; inset: 0; touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; }
+#view.dragging { cursor: grabbing; }
+#view canvas, #arrows { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: block; }
+#arrows { pointer-events: none; overflow: visible; }
+#arrows .arrow { pointer-events: auto; cursor: pointer; }
+#hud { position: fixed; left: 12px; top: 12px; max-width: calc(100vw - 200px); padding: 8px 12px;
+  background: rgba(0,0,0,.5); border-radius: 10px; pointer-events: none; }
+#name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#count { font-size: 12px; opacity: .8; font-variant-numeric: tabular-nums; }
+#map { position: fixed; right: 12px; top: 12px; width: 150px; height: 150px; background: rgba(0,0,0,.45);
+  border: 1px solid rgba(255,255,255,.25); border-radius: 12px; }
+#map .dot { cursor: pointer; }
+#help { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); max-width: calc(100vw - 32px);
+  font-size: 12px; opacity: .75; background: rgba(0,0,0,.45); padding: 5px 10px; border-radius: 8px;
+  pointer-events: none; text-align: center; }
+#msg { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; padding: 24px; text-align: center; }
+</style>
+</head>
+<body>
+<div id="view"><svg id="arrows" xmlns="http://www.w3.org/2000/svg"></svg></div>
+<div id="hud"><div id="name"></div><div id="count"></div></div>
+<svg id="map" viewBox="0 0 150 150" xmlns="http://www.w3.org/2000/svg"></svg>
+<div id="help">Drag to look around · scroll or pinch to zoom · click an arrow (or press Enter) to walk</div>
+<div id="msg"></div>
+<script>
+"use strict";
+/*
+ Orientation (the same conventions as the Scanvas app):
+ - Heading = atan2(x, -z) in ARKit world coordinates (y up): 0 looks along -z, growing towards +x (turning right).
+ - Each stop's panorama is stitched with its middle column at heading 0 of ITS capture session, longitude growing
+   to the right: column u (0..1) shows session heading L = (u - 0.5) * 2π, row v (0 = top) latitude π/2 - v·π.
+ - The app turns the sphere by eulerAngles.y = rotation, which carries session heading L to tour heading
+   L - rotation. So a view ray at tour heading T and latitude φ samples
+       u = fract((T + rotation + π) / 2π),   v = (π/2 - φ) / π.
+ - Stop positions, floor arrows and the mini-map are in tour (ARKit world) coordinates and are not turned.
+   The map has -z up and +x to the right, like the app's TourMap.
+ - The view starts at heading 0 and keeps its heading from stop to stop, as in the app.
+ Renderers: WebGL (a full-screen quad, the formula above per pixel). If WebGL is missing, or the browser refuses
+ the image as a texture (Chrome and Firefox treat file:// images as cross-origin), it falls back to a 2D canvas
+ that draws the panorama in small cells, each an affine piece of the image (drawing is allowed, only reading
+ pixels back is not).
+*/
+var TOUR = /*TOUR_DATA*/null;
+
+(function () {
+  var PI = Math.PI, TAU = 2 * PI, DEG = PI / 180;
+  var view = document.getElementById("view"), svg = document.getElementById("arrows"), map = document.getElementById("map");
+  var SVGNS = "http://www.w3.org/2000/svg";
+  function fail(text) { var m = document.getElementById("msg"); m.textContent = text; m.style.display = "flex"; }
+  if (!TOUR || !TOUR.stops || !TOUR.stops.length) { fail("This page has no tour in it."); return; }
+  var stops = TOUR.stops, eye = TOUR.eyeHeight || 1.45;
+  document.title = TOUR.name || "Tour";
+  document.getElementById("name").textContent = TOUR.name || "Tour";
+
+  // State, also read by the automated test (Tests/TourViewer).
+  var st = window.tourViewer = { h: 0, p: 0, fov: 75, cur: -1, from: -1, mix: 1, renderer: "", error: "" };
+  var W = 1, H = 1, dirty = true, busy = false, fadeStart = 0, FADE = 450;
+
+  // ---------- images ----------
+  var images = {};
+  function load(i, cb) {
+    var e = images[i];
+    if (!e) {
+      e = images[i] = { img: new Image(), ok: false, cbs: [] };
+      e.img.onload = function () { e.ok = true; var c = e.cbs; e.cbs = []; c.forEach(function (f) { f(); }); dirty = true; };
+      e.img.onerror = function () { e.cbs = []; st.error = "Couldn't load " + stops[i].image; busy = false; hud(); };
+      e.img.src = stops[i].image;            // never set crossOrigin: it stops file:// images loading at all
+    }
+    if (cb) { if (e.ok) cb(); else e.cbs.push(cb); }
+    return e;
+  }
+
+  // ---------- camera ----------
+  function basis(fov) {
+    var ch = Math.cos(st.h), sh = Math.sin(st.h), cp = Math.cos(st.p), sp = Math.sin(st.p);
+    return { f: [sh * cp, sp, -ch * cp], r: [ch, 0, sh], u: [-sh * sp, cp, ch * sp], t: Math.tan(fov * DEG / 2) };
+  }
+  function viewFov() { return st.fov * (1 - 0.12 * Math.sin(PI * st.mix)); }   // small push while fading
+  function dot(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+  // A point relative to the eye (metres, world axes) to screen pixels, or null when behind the camera.
+  function project(B, p) {
+    var z = dot(p, B.f); if (z < 0.05) return null;
+    var F = (H / 2) / B.t;
+    return [W / 2 + dot(p, B.r) / z * F, H / 2 - dot(p, B.u) / z * F, F / z];
+  }
+  function wrap(a) { while (a > PI) a -= TAU; while (a < -PI) a += TAU; return a; }
+
+  // ---------- WebGL renderer ----------
+  function makeGL() {
+    var c = document.createElement("canvas"), gl = null;
+    try { gl = c.getContext("webgl", { antialias: false, alpha: false }) || c.getContext("experimental-webgl"); } catch (e) { gl = null; }
+    if (!gl) return null;
+    var fs = "#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\n" +
+      "uniform vec2 uSize; uniform vec3 uF, uR, uU; uniform float uTan, uRotA, uRotB, uMix; uniform sampler2D uA, uB;\n" +
+      "const float PI = 3.14159265, TAU = 6.2831853;\n" +
+      "vec4 pano(sampler2D t, float rot, vec3 d) {\n" +
+      "  float T = atan(d.x, -d.z); float lat = atan(d.y, length(d.xz));\n" +
+      "  return texture2D(t, vec2(fract((T + rot + PI) / TAU), (0.5 * PI - lat) / PI)); }\n" +
+      "void main() { vec2 n = gl_FragCoord.xy / uSize * 2.0 - 1.0;\n" +
+      "  vec3 d = uF + n.x * uTan * (uSize.x / uSize.y) * uR + n.y * uTan * uU;\n" +
+      "  vec4 c = pano(uA, uRotA, d); if (uMix > 0.0) c = mix(c, pano(uB, uRotB, d), uMix);\n" +
+      "  gl_FragColor = vec4(c.rgb, 1.0); }";
+    var vs = "attribute vec2 a; void main() { gl_Position = vec4(a, 0.0, 1.0); }";
+    function sh(type, src) { var s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; }
+    var prog = gl.createProgram();
+    gl.attachShader(prog, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, fs));
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return null;
+    gl.useProgram(prog);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    var a = gl.getAttribLocation(prog, "a");
+    gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 0, 0);
+    var U = {}; ["uSize", "uF", "uR", "uU", "uTan", "uRotA", "uRotB", "uMix", "uA", "uB"].forEach(function (n) { U[n] = gl.getUniformLocation(prog, n); });
+    gl.uniform1i(U.uA, 0); gl.uniform1i(U.uB, 1);
+    var maxSize = gl.getParameter(gl.MAX_TEXTURE_SIZE), cache = [];   // [{i, tex}], newest last, at most 3
+    function texture(i) {
+      for (var k = 0; k < cache.length; k++) if (cache[k].i === i) return cache[k].tex;
+      var img = images[i].img;
+      if (img.naturalWidth > maxSize) throw new Error("panorama larger than this GPU's textures");
+      var tex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      try { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, img); }   // SecurityError for file:// in Chrome
+      catch (e) { gl.deleteTexture(tex); throw e; }
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      cache.push({ i: i, tex: tex });
+      while (cache.length > 3) gl.deleteTexture(cache.shift().tex);
+      return tex;
+    }
+    return {
+      canvas: c, name: "webgl",
+      draw: function (layers, B, q) {
+        c.width = Math.round(W * q); c.height = Math.round(H * q);
+        gl.viewport(0, 0, c.width, c.height);
+        var a = layers[0], b = layers[1];
+        gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, texture(a.i));
+        gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, texture(b ? b.i : a.i));
+        gl.uniform2f(U.uSize, c.width, c.height);
+        gl.uniform3fv(U.uF, B.f); gl.uniform3fv(U.uR, B.r); gl.uniform3fv(U.uU, B.u);
+        gl.uniform1f(U.uTan, B.t);
+        gl.uniform1f(U.uRotA, stops[a.i].rotation || 0); gl.uniform1f(U.uRotB, stops[b ? b.i : a.i].rotation || 0);
+        gl.uniform1f(U.uMix, b ? b.alpha : 0);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      }
+    };
+  }
+
+  // ---------- 2D canvas renderer (fallback) ----------
+  function make2D() {
+    var c = document.createElement("canvas"), ctx = c.getContext("2d");
+    function layer(img, rot, B, q, alpha) {
+      var iw = img.naturalWidth, ih = img.naturalHeight, cw = c.width, chh = c.height;
+      var cols = Math.max(8, Math.round(cw / (34 * q))), rows = Math.max(6, Math.round(chh / (34 * q))), g = [];
+      for (var j = 0; j <= rows; j++) for (var i = 0; i <= cols; i++) {
+        var nx = (2 * i / cols - 1) * B.t * W / H, ny = (1 - 2 * j / rows) * B.t;
+        var d = [B.f[0] + nx * B.r[0] + ny * B.u[0], B.f[1] + nx * B.r[1] + ny * B.u[1], B.f[2] + nx * B.r[2] + ny * B.u[2]];
+        var T = Math.atan2(d[0], -d[2]), lat = Math.atan2(d[1], Math.hypot(d[0], d[2]));
+        var u = (T + rot + PI) / TAU; u -= Math.floor(u);
+        g.push([u * iw, (0.5 - lat / PI) * ih, i * cw / cols, j * chh / rows]);
+      }
+      // One image triangle (u, v, x, y per corner) drawn onto its screen triangle with the affine map through
+      // its three corners, clipped to that triangle (grown by under a pixel so neighbours leave no hairline).
+      function tri(A, P1, P2) {
+        var s1x = P1[0] - A[0], s1y = P1[1] - A[1], s2x = P2[0] - A[0], s2y = P2[1] - A[1], det = s1x * s2y - s2x * s1y;
+        if (Math.abs(det) < 1e-9) return;
+        var t1x = P1[2] - A[2], t1y = P1[3] - A[3], t2x = P2[2] - A[2], t2y = P2[3] - A[3];
+        var a = (t1x * s2y - t2x * s1y) / det, cc = (t2x * s1x - t1x * s2x) / det;
+        var b = (t1y * s2y - t2y * s1y) / det, dd = (t2y * s1x - t1y * s2x) / det;
+        var mx = (A[2] + P1[2] + P2[2]) / 3, my = (A[3] + P1[3] + P2[3]) / 3;
+        ctx.save(); ctx.beginPath();
+        [A, P1, P2].forEach(function (p, k) {
+          var ex = p[2] - mx, ey = p[3] - my, l = Math.hypot(ex, ey) || 1;
+          ctx[k ? "lineTo" : "moveTo"](p[2] + 0.8 * ex / l, p[3] + 0.8 * ey / l);
+        });
+        ctx.clip();
+        ctx.setTransform(a, b, cc, dd, A[2] - a * A[0] - cc * A[1], A[3] - b * A[0] - dd * A[1]);
+        var lo = Math.min(A[0], P1[0], P2[0]) - 2, hi = Math.max(A[0], P1[0], P2[0]) + 2;
+        var sy = Math.max(0, Math.min(A[1], P1[1], P2[1]) - 2), sh = Math.min(ih, Math.max(A[1], P1[1], P2[1]) + 2) - sy;
+        // The triangle may run past an edge of the image (unwrapped longitude): draw each part.
+        for (var off = -iw; off <= iw; off += iw) {
+          var a0 = Math.max(lo, off), a1 = Math.min(hi, off + iw);
+          if (a1 > a0 && sh > 0) ctx.drawImage(img, a0 - off, sy, a1 - a0, sh, a0, sy, a1 - a0, sh);
+        }
+        ctx.restore();
+      }
+      ctx.globalAlpha = alpha;
+      for (j = 0; j < rows; j++) for (i = 0; i < cols; i++) {
+        var P = [g[j * (cols + 1) + i], g[j * (cols + 1) + i + 1], g[(j + 1) * (cols + 1) + i + 1], g[(j + 1) * (cols + 1) + i]];
+        var us = P.map(function (p) { return p[0]; }), lo = Math.min.apply(null, us), hi = Math.max.apply(null, us);
+        if (hi - lo > iw / 2) { us = us.map(function (x) { return x < iw / 2 ? x + iw : x; }); lo = Math.min.apply(null, us); hi = Math.max.apply(null, us); }
+        if (hi - lo > iw / 4) {              // a cell round the zenith or nadir: smear that band of rows across it
+          var vs = P.map(function (p) { return p[1]; }), vlo = Math.max(0, Math.min.apply(null, vs) - 2), vhi = Math.min(ih, Math.max.apply(null, vs) + 2);
+          ctx.drawImage(img, 0, vlo, iw, Math.max(1, vhi - vlo), P[0][2], P[0][3], P[2][2] - P[0][2] + 0.8, P[2][3] - P[0][3] + 0.8);
+          continue;
+        }
+        var Q = P.map(function (p, k) { return [us[k], p[1], p[2], p[3]]; });
+        tri(Q[0], Q[1], Q[3]); tri(Q[1], Q[2], Q[3]);
+      }
+      ctx.globalAlpha = 1;
+    }
+    return {
+      canvas: c, name: "canvas2d",
+      draw: function (layers, B, q) {
+        q = Math.min(q, 1.5);
+        if (c.width !== Math.round(W * q) || c.height !== Math.round(H * q)) { c.width = Math.round(W * q); c.height = Math.round(H * q); }
+        ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = "#000"; ctx.fillRect(0, 0, c.width, c.height);
+        layers.forEach(function (L) { layer(images[L.i].img, stops[L.i].rotation || 0, B, q, L.alpha); });
+      }
+    };
+  }
+
+  var R = null;
+  function use(r) {
+    if (R) view.removeChild(R.canvas);
+    R = r; st.renderer = r.name; view.insertBefore(r.canvas, svg); dirty = true;
+  }
+  if (!/canvas2d/.test(location.hash)) { var gl = makeGL(); if (gl) use(gl); }
+  if (!R) use(make2D());
+
+  function render() {
+    if (st.cur < 0) return;
+    var layers = [];
+    if (st.mix < 1 && st.from >= 0) layers.push({ i: st.from, alpha: 1 }, { i: st.cur, alpha: st.mix });
+    else layers.push({ i: st.cur, alpha: 1 });
+    var B = basis(viewFov()), q = Math.min(window.devicePixelRatio || 1, 2), t0 = performance.now();
+    try { R.draw(layers, B, q); }
+    catch (e) {
+      if (R.name !== "webgl") throw e;
+      st.fallback = e.name + ": " + e.message;
+      use(make2D()); R.draw(layers, B, q);          // the browser would not let WebGL use the image
+    }
+    st.drawMs = Math.round(performance.now() - t0);
+    arrows(B);
+  }
+
+  // ---------- floor arrows ----------
+  // Same geometry as PanoSceneController.setMarkers: an arrow (0.8 m square image) on the floor, eye height
+  // below, `near` metres towards the linked stop, pointing at it; a disc at the stop itself when far enough.
+  var CHEVRON = [[-0.25, -0.131], [0, 0.181], [0.25, -0.131]];   // (right, forward) metres, from the app's 256 px image
+  var marks = [];
+  function el(name, attrs, parent) {
+    var e = document.createElementNS(SVGNS, name);
+    for (var k in attrs) e.setAttribute(k, attrs[k]);
+    if (parent) parent.appendChild(e);
+    return e;
+  }
+  function buildArrows() {
+    while (svg.firstChild) svg.removeChild(svg.firstChild);
+    marks = [];
+    var here = stops[st.cur].position;
+    (stops[st.cur].links || []).forEach(function (j) {
+      var p = stops[j].position, dx = p[0] - here[0], dy = p[1] - here[1], dz = p[2] - here[2];
+      var dist = Math.hypot(dx, dz);
+      if (dist <= 0.2) return;
+      var h = Math.atan2(dx, -dz), near = Math.min(2.6, Math.max(1.2, dist * 0.7));
+      var g = el("g", { "class": "arrow", "data-to": j }, svg);
+      g.addEventListener("click", function (ev) { if (!dragged) { ev.stopPropagation(); go(j); } });
+      var m = {
+        g: g, h: h, centre: [Math.sin(h) * near, -eye, -Math.cos(h) * near],
+        edge: el("polyline", { fill: "none", stroke: "rgba(0,0,0,.55)", "stroke-linecap": "round", "stroke-linejoin": "round" }, g),
+        body: el("polyline", { fill: "none", stroke: "rgba(255,255,255,.95)", "stroke-linecap": "round", "stroke-linejoin": "round" }, g),
+        hit: el("polygon", { "class": "hit", fill: "rgba(0,0,0,0)" }, g)
+      };
+      if (dist > near + 0.8 && dist < 14) {
+        m.disc = el("polygon", { "class": "disc", fill: "rgba(255,255,255,.35)", stroke: "rgba(255,255,255,.95)" }, g);
+        m.discAt = [dx, dy - eye, dz];
+      }
+      marks.push(m);
+    });
+  }
+  function arrows(B) {
+    marks.forEach(function (m) {
+      var ch = Math.cos(m.h), sh = Math.sin(m.h);
+      function at(r, f) { return [m.centre[0] + r * ch + f * sh, m.centre[1], m.centre[2] + r * sh - f * ch]; }
+      var pts = CHEVRON.map(function (c) { return project(B, at(c[0], c[1])); });
+      var sq = [[-0.4, -0.4], [0.4, -0.4], [0.4, 0.4], [-0.4, 0.4]].map(function (c) { return project(B, at(c[0], c[1])); });
+      var mid = project(B, m.centre);
+      if (!mid || pts.some(function (p) { return !p; }) || sq.some(function (p) { return !p; })) { m.g.style.display = "none"; return; }
+      m.g.style.display = "";
+      var str = pts.map(function (p) { return p[0].toFixed(1) + "," + p[1].toFixed(1); }).join(" ");
+      m.edge.setAttribute("points", str); m.edge.setAttribute("stroke-width", (0.18 * mid[2]).toFixed(1));
+      m.body.setAttribute("points", str); m.body.setAttribute("stroke-width", (0.125 * mid[2]).toFixed(1));
+      m.hit.setAttribute("points", sq.map(function (p) { return p[0].toFixed(1) + "," + p[1].toFixed(1); }).join(" "));
+      if (m.disc) {
+        var ring = [];
+        for (var k = 0; k < 24; k++) {
+          var a = k * TAU / 24, q = project(B, [m.discAt[0] + 0.27 * Math.cos(a), m.discAt[1], m.discAt[2] + 0.27 * Math.sin(a)]);
+          if (!q) { ring = null; break; }
+          ring.push(q[0].toFixed(1) + "," + q[1].toFixed(1));
+        }
+        m.disc.style.display = ring ? "" : "none";
+        if (ring) { m.disc.setAttribute("points", ring.join(" ")); m.disc.setAttribute("stroke-width", Math.max(1, 0.03 * project(B, m.discAt)[2]).toFixed(1)); }
+      }
+    });
+  }
+
+  // ---------- mini-map ----------
+  var wedge, dots = [];
+  (function buildMap() {
+    var pts = stops.map(function (s) { return [s.position[0], s.position[2]]; }), all = pts.slice();
+    (TOUR.paths || []).forEach(function (l) { all = all.concat(l); });
+    var lo = [Infinity, Infinity], hi = [-Infinity, -Infinity];
+    all.forEach(function (p) { lo = [Math.min(lo[0], p[0]), Math.min(lo[1], p[1])]; hi = [Math.max(hi[0], p[0]), Math.max(hi[1], p[1])]; });
+    var span = Math.max(hi[0] - lo[0], hi[1] - lo[1], 2), s = (150 - 24) / span, o = [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2];
+    function place(p) { return [75 + (p[0] - o[0]) * s, 75 + (p[1] - o[1]) * s]; }
+    var lines = TOUR.paths && TOUR.paths.length ? TOUR.paths : [pts];
+    lines.forEach(function (l) {
+      if (l.length > 1) el("polyline", { points: l.map(function (p) { return place(p).map(function (v) { return v.toFixed(1); }).join(","); }).join(" "),
+        fill: "none", stroke: "rgba(255,255,255,.4)", "stroke-width": 1.2, "stroke-linecap": "round", "stroke-linejoin": "round", "class": "path" }, map);
+    });
+    wedge = el("path", { fill: "rgba(255,214,10,.45)" }, map);
+    pts.forEach(function (p, i) {
+      var c = place(p), d = el("circle", { "class": "dot", "data-i": i, cx: c[0].toFixed(1), cy: c[1].toFixed(1), r: 4, fill: "#fff",
+        stroke: "rgba(0,0,0,0)", "stroke-width": 16 }, map);
+      d.addEventListener("click", function () { go(i); });
+      dots.push({ el: d, c: c });
+    });
+  })();
+  function mapUpdate() {
+    dots.forEach(function (d, i) { d.el.setAttribute("r", i === st.cur ? 6 : 4); d.el.setAttribute("fill", i === st.cur ? "#ffd60a" : "#fff"); });
+    if (st.cur < 0) return;
+    var c = dots[st.cur].c, a0 = st.h - PI / 2 - 0.5, a1 = st.h - PI / 2 + 0.5;
+    wedge.setAttribute("d", "M" + c[0] + "," + c[1] + "L" + (c[0] + 22 * Math.cos(a0)) + "," + (c[1] + 22 * Math.sin(a0)) +
+      "A22,22 0 0 1 " + (c[0] + 22 * Math.cos(a1)) + "," + (c[1] + 22 * Math.sin(a1)) + "Z");
+  }
+  function hud() {
+    document.getElementById("count").textContent = st.error || ("Stop " + (st.cur + 1) + " of " + stops.length);
+  }
+
+  // ---------- moving between stops ----------
+  function go(j) {
+    if (busy || j === st.cur || !stops[j]) return;
+    busy = true;
+    load(j, function () {
+      busy = false;
+      if (st.cur >= 0) { st.from = st.cur; st.mix = 0; fadeStart = performance.now(); }
+      st.cur = j;
+      buildArrows(); hud(); mapUpdate(); dirty = true;
+      (stops[j].links || []).forEach(function (k) { load(k); });     // preload the neighbours
+    });
+  }
+  // The linked stop closest to `heading`, if one lies within 55° of it (as the app's joystick).
+  function step(turn) {
+    if (st.cur < 0) return;
+    var here = stops[st.cur].position, best = -1, bestAngle = 55 * DEG;
+    (stops[st.cur].links || []).forEach(function (j) {
+      var p = stops[j].position, diff = Math.abs(wrap(Math.atan2(p[0] - here[0], -(p[2] - here[2])) - st.h - turn));
+      if (diff < bestAngle) { bestAngle = diff; best = j; }
+    });
+    if (best >= 0) go(best);
+  }
+
+  // ---------- input ----------
+  var pointers = {}, dragged = false, moved = 0, pinch0 = 0, fov0 = 75, vel = 0, moves = [], turning = 0;
+  function look(dx, dy) {
+    var k = st.fov * DEG / H;             // drag the picture with the finger: one view height per field of view
+    st.h = wrap(st.h - dx * k);
+    st.p = Math.max(-PI / 2 + 0.01, Math.min(PI / 2 - 0.01, st.p + dy * k));
+    dirty = true;
+  }
+  function zoom(f) { st.fov = Math.max(30, Math.min(100, f)); dirty = true; }
+  view.addEventListener("pointerdown", function (e) {
+    pointers[e.pointerId] = [e.clientX, e.clientY];
+    var ids = Object.keys(pointers);
+    if (ids.length === 1) { dragged = false; moved = 0; vel = 0; moves = []; view.classList.add("dragging"); }
+    if (ids.length === 2) { var a = pointers[ids[0]], b = pointers[ids[1]]; pinch0 = Math.hypot(a[0] - b[0], a[1] - b[1]); fov0 = st.fov; }
+  });
+  window.addEventListener("pointermove", function (e) {
+    var p = pointers[e.pointerId]; if (!p) return;
+    var dx = e.clientX - p[0], dy = e.clientY - p[1], ids = Object.keys(pointers);
+    pointers[e.pointerId] = [e.clientX, e.clientY];
+    if (ids.length === 1) {
+      if (Math.abs(dx) + Math.abs(dy) > 0) { look(dx, dy); moves.push([performance.now(), dx]); }
+    } else if (ids.length === 2) {
+      var a = pointers[ids[0]], b = pointers[ids[1]], d = Math.hypot(a[0] - b[0], a[1] - b[1]);
+      if (pinch0 > 0 && d > 0) zoom(fov0 * pinch0 / d);
+    }
+    if (Math.abs(dx) + Math.abs(dy) > 0) moved += Math.abs(dx) + Math.abs(dy);
+    if (moved > 6) dragged = true;
+  });
+  function up(e) {
+    if (!pointers[e.pointerId]) return;
+    delete pointers[e.pointerId];
+    if (Object.keys(pointers).length) return;
+    view.classList.remove("dragging");
+    var now = performance.now(), sum = 0;          // keep turning a little after a quick flick
+    moves.forEach(function (m) { if (now - m[0] < 80) sum += m[1]; });
+    vel = sum / 80;
+    moved = 0;
+    setTimeout(function () { dragged = false; }, 0);
+  }
+  window.addEventListener("pointerup", up);
+  window.addEventListener("pointercancel", up);
+  view.addEventListener("wheel", function (e) { e.preventDefault(); zoom(st.fov * Math.exp(e.deltaY * 0.001)); }, { passive: false });
+  window.addEventListener("keydown", function (e) {
+    if (e.key === "ArrowLeft") turning = -1;
+    else if (e.key === "ArrowRight") turning = 1;
+    else if (e.key === "ArrowUp" || e.key === "Enter") step(0);
+    else if (e.key === "ArrowDown") step(PI);
+    else if (e.key === "+" || e.key === "=") zoom(st.fov / 1.15);
+    else if (e.key === "-") zoom(st.fov * 1.15);
+    else return;
+    e.preventDefault();
+  });
+  window.addEventListener("keyup", function (e) { if (e.key === "ArrowLeft" || e.key === "ArrowRight") turning = 0; });
+  window.addEventListener("blur", function () { turning = 0; });
+
+  function resize() { W = Math.max(1, view.clientWidth); H = Math.max(1, view.clientHeight); dirty = true; }
+  window.addEventListener("resize", resize);
+  resize();
+
+  var last = performance.now();
+  function frame(now) {
+    var dt = Math.min(0.1, (now - last) / 1000); last = now;
+    if (turning) { st.h = wrap(st.h + turning * 1.6 * dt); dirty = true; }
+    if (Math.abs(vel) > 0.01 && !Object.keys(pointers).length) { look(vel * dt * 1000, 0); vel *= Math.pow(0.04, dt); }
+    if (st.mix < 1) { st.mix = Math.min(1, (now - fadeStart) / FADE); if (st.mix >= 1) st.from = -1; dirty = true; }
+    if (dirty && st.cur >= 0 && images[st.cur].ok) { dirty = false; render(); mapUpdate(); }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+  hud();
+  go(0);
+})();
+</script>
+</body>
+</html>
