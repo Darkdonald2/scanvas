@@ -115,6 +115,14 @@ jobs:
         run: |
           swiftc -O App/Sources/Export/E57Writer.swift Tests/E57/main.swift -o e57-test
           ./e57-test
+      # Compare two scans (plan F3): automatic alignment (floor, wall directions, plan cross-correlation, ICP), the
+      # manual 3-point fit, the green/amber/red/grey distance classes and compare-<id>.json, on synthetic rooms; also
+      # checks the grid/solver shared with the camera refiner give its old numbers. Quantities.swift (floor height)
+      # needs PlanModel.swift (see Tests/ScanCompare/main.swift).
+      - name: Test the scan comparison
+        run: |
+          swiftc -O -wmo App/Sources/Models/PlanModel.swift App/Sources/Process/Quantities.swift App/Sources/Process/SurfaceIndex.swift App/Sources/Process/ScanCompare.swift Tests/ScanCompare/main.swift -o scan-compare-test
+          ./scan-compare-test
       - name: Build
         run: bash make-ipa.command
       # The tour web export (plan B3) reads its page from the app bundle: check it was copied in with its marker.

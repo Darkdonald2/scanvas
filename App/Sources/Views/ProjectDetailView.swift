@@ -48,6 +48,8 @@ struct ProjectDetailView: View {
     @StateObject private var flyViews = FlyViewList()
     @State private var poseToken = 0
     @State private var showVideo = false
+    /// Plan F3: "Compare with another scan…" (Space scans).
+    @State private var showComparePicker = false
 
     private var units: UnitSystem { UnitSystem(rawValue: unitsRaw) ?? .metric }
     /// Plan G1 "Add view": the viewer reports its camera pose when `poseToken` changes.
@@ -112,6 +114,12 @@ struct ProjectDetailView: View {
                     if project.kind == .room || project.kind == .space {
                         Button { showVideo = true } label: { Label("Fly-through video", systemImage: "film") }
                     }
+                    if project.kind == .space {
+                        Button { showComparePicker = true } label: {
+                            Label("Compare with another scan…", systemImage: "square.on.square.dashed")
+                        }
+                        .disabled(loading || processingUnfinished || mesh == nil)
+                    }
                     if RawPackage.exists(for: current) {
                         Button { showRawTransfer = true } label: { Label("Send to computer", systemImage: "desktopcomputer") }
                     }
@@ -158,6 +166,7 @@ struct ProjectDetailView: View {
         }
         .sheet(isPresented: $showAR) { ARViewSheet(project: current, folder: store.folder(for: project)) }
         .modifier(FlyThroughHookup(project: current, folder: store.folder(for: project), views: flyViews, showVideo: $showVideo))
+        .modifier(CompareHookup(project: current, showPicker: $showComparePicker))
         .onChange(of: shading) { _, _ in rebuildScene() }
         .onChange(of: tab) { _, t in if t == .plan && project.kind == .space && section.isEmpty { recomputeSection() } }
     }
