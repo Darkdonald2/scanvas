@@ -431,7 +431,15 @@ struct PanoramaDetailView: View {
     @State private var showReport = false
     @State private var showInfo = false
     @State private var note: String?
+    /// Plan C3: the copy being prepared for sharing, then shown in the share sheet.
+    @State private var preparingShare = false
+    @State private var shareFile: ShareFile?
     @StateObject private var scene = PanoSceneController()
+
+    private struct ShareFile: Identifiable {
+        let url: URL
+        var id: String { url.path }
+    }
 
     private var file: URL { store.url(ProjectFile.panorama, in: project) }
     private var current: ScanProject { store.projects.first { $0.id == project.id } ?? project }
@@ -465,7 +473,7 @@ struct PanoramaDetailView: View {
                         Image(systemName: useMotion ? "iphone.gen3.radiowaves.left.and.right" : "hand.draw")
                     }
                     .accessibilityLabel(useMotion ? "Look around by dragging" : "Look around by moving the phone")
-                    ShareLink(item: file) { Image(systemName: "square.and.arrow.up") }
+                    shareMenu
                 }
                 Menu {
                     if image != nil {
@@ -496,6 +504,50 @@ struct PanoramaDetailView: View {
         .alert("360 photo", isPresented: Binding(get: { note != nil }, set: { if !$0 { note = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(note ?? "") }
+        .sheet(item: $shareFile) { item in ShareSheet(items: [item.url]) }
+        .overlay {
+            if preparingShare {
+                ProgressView("Preparing").padding(20).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+            }
+        }
+    }
+
+    /// Plan C3: share at full size or as a smaller copy (still tagged as 360), or save to Photos.
+    private var shareMenu: some View {
+        let full = image.map { Int($0.size.width * $0.scale) } ?? 0
+        return Menu {
+            Section("Share") {
+                Button { shareFile = ShareFile(url: file) } label: {
+                    Text(full > 0 ? "Full size · \(full) × \(full / 2)" : "Full size")
+                }
+                ForEach([4096, 2048].filter { full == 0 || $0 < full }, id: \.self) { width in
+                    Button { Task { await shareSmaller(width: width) } } label: { Text("\(width) × \(width / 2)") }
+                }
+            }
+            Button { Task { await saveToPhotos() } } label: { Label("Save to Photos", systemImage: "photo.badge.plus") }
+        } label: { Image(systemName: "square.and.arrow.up") }
+        .disabled(preparingShare)
+        .accessibilityLabel("Share")
+    }
+
+    /// Writes a smaller copy (with the 360 tags) to a temporary folder and shares it.
+    private func shareSmaller(width: Int) async {
+        preparingShare = true
+        let source = file
+        let base = current.name.components(separatedBy: CharacterSet(charactersIn: "/\\:?%*|\"<>")).joined(separator: "-")
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Share", isDirectory: true)
+        let out = folder.appendingPathComponent("\(base.isEmpty ? "360" : base) \(width).jpg")
+        do {
+            try await Task.detached(priority: .userInitiated) {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                try? FileManager.default.removeItem(at: out)
+                try PanoramaStitcher.writeResizedCopy(of: source, width: width, to: out)
+            }.value
+            shareFile = ShareFile(url: out)
+        } catch {
+            note = "Couldn't make the smaller copy: \(error.localizedDescription)"
+        }
+        preparingShare = false
     }
 
     private func load() {

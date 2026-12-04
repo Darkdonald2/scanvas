@@ -788,11 +788,13 @@ struct PanoramaCaptureView: View {
     @State private var building = false
     @State private var progress = 0.0
     @State private var step = "Stitching"
-    let project: ScanProject
+    /// Kept as state, like TourCaptureView's: the home screen makes a new project value (with a new id) every time
+    /// it redraws (for example after `store.save`), and this capture must stay with the one it started with.
+    @State private var project: ScanProject
     var onSaved: (ScanProject) -> Void
 
     init(project: ScanProject, onSaved: @escaping (ScanProject) -> Void) {
-        self.project = project
+        _project = State(initialValue: project)
         self.onSaved = onSaved
         let shots = ProjectStore.folder(for: project.id).appendingPathComponent(ProjectFile.panoShots, isDirectory: true)
         _model = StateObject(wrappedValue: PanoramaCaptureModel(folder: shots))

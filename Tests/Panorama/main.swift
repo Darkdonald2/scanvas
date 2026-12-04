@@ -7,8 +7,8 @@
 // (1) find the true directions again and (2) reproduce the scene.
 //
 // A second scene (plan C1-C3) has a level horizon, a window 4x brighter than the normal exposure can hold and a
-// plain floor with a dark blob straight down (the photographer's feet). It checks bright-window fusion and the
-// floor patch.
+// plain floor with a dark blob straight down (the photographer's feet). It checks bright-window fusion, the floor
+// patch, the horizon and the smaller shared copies.
 
 import Foundation
 import CoreGraphics
@@ -377,6 +377,27 @@ check(eFused < 12 && ePlain < 12, "outside the window the panorama still matches
 let gainsOK = fused.report.gains.allSatisfy { g in [g.x, g.y, g.z].allSatisfy { $0 > 0.85 && $0 < 1.18 } }
 check(!fused.report.gains.isEmpty && gainsOK, "brightness matching still works with fused photos")
 
+// MARK: Horizon (plan C3): ARKit's directions are gravity aligned, so the horizon must come out level.
+
+func horizonRows(_ px: [UInt8]) -> [Int] {
+    var rows: [Int] = []
+    for x in 0..<outW {
+        var best = 0, bestDrop = -1e9
+        for y in (outH / 2 - 12)...(outH / 2 + 12) {
+            let drop = lumaOf(px, ((y - 1) * outW + x) * 4) - lumaOf(px, (y * outW + x) * 4)
+            if drop > bestDrop { bestDrop = drop; best = y }
+        }
+        rows.append(best)
+    }
+    return rows
+}
+for (name, px) in [("with darker copies", pxFused), ("without", pxPlain)] {
+    let rows = horizonRows(px)
+    let lo = rows.min() ?? 0, hi = rows.max() ?? 0
+    print("horizon \(name): rows \(lo) to \(hi) (expected \(outH / 2))")
+    check(lo >= outH / 2 - 1 && hi <= outH / 2 + 1, "the horizon is level (\(name))")
+}
+
 // MARK: Floor patch (plan C2)
 
 print("Stitching scene B with the floor patch…")
@@ -438,6 +459,18 @@ check(far(discRing, SIMD3<Double>(Double(disc.x), Double(disc.y), Double(disc.z)
 check(discCentre.x > 200 && discCentre.y > 200, "the label is drawn in the middle of the disc")
 check(rowsEqual(copyDisc, pxFused), "above the band the disc changes nothing")
 
+// MARK: Smaller copies keep the 360 tags (plan C3)
+
+let small = folder.appendingPathComponent("pano-1024.jpg")
+try PanoramaStitcher.writeResizedCopy(of: jpeg, width: 1024, to: small)
+let smallSource = CGImageSourceCreateWithURL(small as CFURL, nil)!
+let smallProps = CGImageSourceCopyPropertiesAtIndex(smallSource, 0, nil) as? [CFString: Any]
+let smallW = smallProps?[kCGImagePropertyPixelWidth] as? Int, smallH = smallProps?[kCGImagePropertyPixelHeight] as? Int
+let smallMeta = CGImageSourceCopyMetadataAtIndex(smallSource, 0, nil)
+let smallProjection = smallMeta.flatMap { CGImageMetadataCopyStringValueWithPath($0, nil, "GPano:ProjectionType" as CFString) as String? }
+let smallFull = smallMeta.flatMap { CGImageMetadataCopyStringValueWithPath($0, nil, "GPano:FullPanoWidthPixels" as CFString) as String? }
+check(smallW == 1024 && smallH == 512, "smaller copy is 1024 × 512")
+check(smallProjection == "equirectangular" && smallFull == "1024", "smaller copy keeps the 360 tags, with its own size")
 
 try? FileManager.default.removeItem(at: folder)
 if failures > 0 {

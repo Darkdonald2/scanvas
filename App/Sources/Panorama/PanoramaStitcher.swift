@@ -1322,6 +1322,34 @@ struct PanoramaStitcher {
         return out
     }
 
+    // MARK: - Smaller copies (plan C3)
+
+    /// Writes a copy of a saved panorama `width` pixels wide (height half), with the same 360 tags as `writeJPEG`,
+    /// decoding the original at reduced size so the full image is never held in memory.
+    static func writeResizedCopy(of url: URL, width: Int, to out: URL, quality: Double = 0.9) throws {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { throw PanoramaError.unreadable(url.lastPathComponent) }
+        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                        kCGImageSourceCreateThumbnailWithTransform: false,
+                                        kCGImageSourceThumbnailMaxPixelSize: width,
+                                        kCGImageSourceShouldCacheImmediately: true]
+        guard let small = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+            throw PanoramaError.unreadable(url.lastPathComponent)
+        }
+        var image = small
+        let w = max(2, width / 2 * 2), h = w / 2
+        if small.width != w || small.height != h {
+            // Make it exactly 2:1, which 360 viewers expect.
+            guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { throw PanoramaError.writeFailed }
+            ctx.interpolationQuality = .high
+            ctx.draw(small, in: CGRect(x: 0, y: 0, width: w, height: h))
+            guard let fixed = ctx.makeImage() else { throw PanoramaError.writeFailed }
+            image = fixed
+        }
+        try writeJPEG(image, to: out, quality: quality)
+    }
+
     // MARK: - Saving
 
     /// Saves as JPEG with the Google "GPano" tags that 360 viewers (Google Photos, Facebook, Kuula, …) look for.
