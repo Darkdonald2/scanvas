@@ -18,8 +18,12 @@ struct ScanvasApp: App {
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
-            case .active: ProcessingCenter.shared.appBecameActive()
-            case .background: ProcessingCenter.shared.appWentToBackground()
+            case .active:
+                ProcessingCenter.shared.appBecameActive()
+                StudioAutoSend.shared.appBecameActive()
+            case .background:
+                ProcessingCenter.shared.appWentToBackground()
+                StudioAutoSend.shared.appWentToBackground()
             default: break
             }
         }

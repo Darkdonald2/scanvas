@@ -18,6 +18,7 @@ struct SettingsView: View {
     @AppStorage("resumableProcessing") private var resumableProcessing = true
     @AppStorage("rawCapture") private var rawCapture = false
     @AppStorage("raw4K") private var raw4K = false
+    @AppStorage(StudioAutoSend.autoKey) private var studioAutoSend = false
     @AppStorage(Tour.pathLinksKey) private var tourPathLinks = true
     @AppStorage(Tour.floorsKey) private var tourFloors = true
     @AppStorage(Tour.worldMapKey) private var tourWorldMap = true
@@ -77,6 +78,11 @@ struct SettingsView: View {
                     }
                 } header: { Text("Computer processing") } footer: {
                     Text("Space and Pipes scans also save every photo at full camera resolution with its LiDAR depth and exact camera position (about 6 photos a second, roughly 1–2 GB per 10 minutes). Send them from the scan's ⋯ menu to Scanvas Studio on a Mac or PC, which builds a much denser, sharper model. The phone then shows a quick coloured preview instead of making textures itself. 4K photos are sharper but larger, and need iPhone 12 Pro or newer.")
+                }
+                Section {
+                    Toggle("Send raw scans automatically on Wi-Fi", isOn: $studioAutoSend)
+                } footer: {
+                    Text("What is sent: the raw photos, depth and camera positions of each Space or Pipes scan with raw capture, with its name, notes, place and pipe survey. Where: to Scanvas Studio on your own computer, over your local network only. Nothing is sent to the internet. It is sent when the scan finishes, as soon as Studio is found; a scan that can't be sent then is sent the next time Scanvas is open and finds Studio. Keep Scanvas open while it sends. Studio must be open on the same Wi-Fi, and the pairing code typed once in ⋯ › Send to computer. Off: Scanvas only offers \u{201C}Send now\u{201D} when Studio is open as a scan finishes.")
                 }
                 Section {
                     Toggle("Sharper textures (compact packing)", isOn: $compactTextures)

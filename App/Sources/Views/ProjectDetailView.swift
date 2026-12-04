@@ -60,6 +60,7 @@ struct ProjectDetailView: View {
                     .pickerStyle(.segmented).padding(.horizontal).padding(.bottom, 8)
             }
             if project.kind == .space { processingBanner }
+            if project.kind == .space { StudioSendBanner(projectID: project.id) }
             ZStack(alignment: .bottom) {
                 if loading {
                     ProgressView("Loading…").frame(maxWidth: .infinity, maxHeight: .infinity)

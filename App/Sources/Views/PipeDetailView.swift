@@ -42,6 +42,7 @@ struct PipeDetailView: View {
         VStack(spacing: 0) {
             Picker("View", selection: $tab) { ForEach(Tab.allCases, id: \.self) { Text($0.rawValue) } }
                 .pickerStyle(.segmented).padding(.horizontal).padding(.bottom, 8)
+            StudioSendBanner(projectID: project.id)
             ZStack(alignment: .bottom) {
                 if loading {
                     ProgressView("Loading…").frame(maxWidth: .infinity, maxHeight: .infinity)
