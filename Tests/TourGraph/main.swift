@@ -177,6 +177,92 @@ do {
     check(simd_distance(moved[mid], expect) < 1e-4, "middle point moves half of each")
 }
 
+// MARK: Deleting a stop
+
+print("Deleting a stop")
+do {
+    // Stops with ids 3, 7, 9 (not 0, 1, 2: ids are folder names and must not be renumbered), walked around a corner.
+    let a = p(0, 0, 0), b = p(3, 0, 0), c = p(3, 0, -3)
+    let ab = TourGraph.Leg(from: 3, to: 7, points: walk([a, p(1.5, 0, 0.3), b]))
+    let bc = TourGraph.Leg(from: 7, to: 9, points: walk([b, p(3.3, 0, -1.5), c]))
+    let all = [ab, bc]
+
+    let middle = TourGraph.removeStop(7, legs: all)
+    check(middle.count == 1, "delete middle of three: one leg left")
+    if let leg = middle.first {
+        check(leg.from == 3 && leg.to == 9, "joined leg goes from the first stop to the last (ids 3 -> 9)")
+        check(leg.points.count == ab.points.count + bc.points.count - 1, "joined leg keeps every walked point once")
+        check(simd_distance(leg.points[0], a) < 1e-6 && simd_distance(leg.points[leg.points.count - 1], c) < 1e-6,
+              "joined leg starts at the first stop and ends at the last")
+        check(leg.points.contains { simd_distance($0, b) < 1e-6 }, "joined leg still passes through where the deleted stop was")
+        // Links after deletion: stops are now [a, c] at indices 0, 1.
+        let asIndex = TourGraph.Leg(from: 0, to: 1, points: leg.points)
+        check(links(0, [a, c], [asIndex]) == [1] && links(1, [a, c], [asIndex]) == [0], "links after deletion connect the two neighbours")
+    }
+
+    let first = TourGraph.removeStop(3, legs: all)
+    check(first.count == 1 && first[0].from == 7 && first[0].to == 9, "delete first: its leg is dropped, the other kept")
+    check(first.first?.points.count == bc.points.count, "the kept leg is unchanged")
+    let last = TourGraph.removeStop(9, legs: all)
+    check(last.count == 1 && last[0].from == 3 && last[0].to == 7, "delete last: its leg is dropped, the other kept")
+    check(TourGraph.removeStop(42, legs: all).count == 2, "deleting a stop with no legs changes nothing")
+
+    // A longer chain 0 -> 1 -> 2 -> 3 -> 4 (ids 10..14); delete 12, then 13: the chain stays whole and in order.
+    var chain: [TourGraph.Leg] = []
+    for k in 0..<4 {
+        chain.append(TourGraph.Leg(from: 10 + k, to: 11 + k, points: walk([p(Float(k), 0, 0), p(Float(k + 1), 0, 0)])))
+    }
+    let once = TourGraph.removeStop(12, legs: chain)
+    check(once.map { "\($0.from)-\($0.to)" } == ["10-11", "11-13", "13-14"], "chain: 12 removed, 11 joined to 13 in place")
+    let twice = TourGraph.removeStop(13, legs: once)
+    check(twice.map { "\($0.from)-\($0.to)" } == ["10-11", "11-14"], "chain: then 13 removed, 11 joined to 14")
+    if twice.count == 2 {
+        let pts = twice[1].points
+        var ordered = true
+        for k in 1..<pts.count where pts[k].x < pts[k - 1].x - 1e-6 { ordered = false }
+        check(ordered && abs(pts[0].x - 1) < 1e-6 && abs(pts[pts.count - 1].x - 4) < 1e-6, "joined points run from 11 to 14 in walking order")
+        let stops = [p(0, 0, 0), p(1, 0, 0), p(4, 0, 0)]
+        let indexed = [TourGraph.Leg(from: 0, to: 1, points: twice[0].points), TourGraph.Leg(from: 1, to: 2, points: pts)]
+        check(links(1, stops, indexed) == [0, 2], "middle stop still links both ways")
+    }
+}
+
+// MARK: Heading of a retaken stop
+
+print("Retake heading")
+do {
+    /// The heading at which the viewer shows a panorama direction: turn it as SceneKit's eulerAngles.y does.
+    func viewerHeading(_ panoramaHeading: Float, rotation: Float) -> Float {
+        let d = SIMD3<Float>(sin(panoramaHeading), 0, -cos(panoramaHeading))
+        let turned: SIMD3<Float> = simd_quatf(angle: rotation, axis: SIMD3<Float>(0, 1, 0)).act(d)
+        return atan2(turned.x, -turned.z)
+    }
+    func close(_ a: Float, _ b: Float) -> Bool { abs(TourGraph.wrap(a - b)) < 1e-4 }
+
+    var model = true
+    var retake = true
+    var seed: UInt64 = 777
+    func rand() -> Float {
+        seed = seed &* 6364136223846793005 &+ 1442695040888963407
+        return Float(seed >> 40) / Float(1 << 24) * 2 * Float.pi - Float.pi
+    }
+    for _ in 0..<500 {
+        let h = rand(), old = rand(), faced = rand()
+        if !close(TourGraph.tourHeading(panoramaHeading: h, rotation: old), viewerHeading(h, rotation: old)) { model = false }
+        // The old panorama's middle (heading 0) and the new one's start direction land on the same tour heading.
+        let new = TourGraph.retakeRotation(oldRotation: old, faced: faced)
+        let oldMiddle = viewerHeading(0, rotation: old)
+        if !close(viewerHeading(faced, rotation: new), oldMiddle) { retake = false }
+    }
+    check(model, "tourHeading matches how the viewer turns the sphere")
+    check(retake, "retaken stop: the direction faced at start lands where the old middle was")
+    // How finish() reads rotation from an anchor ARKit turned by phi: atan2(-m.columns.0.z, m.columns.0.x) == phi.
+    let phi: Float = 0.4
+    let m = simd_float4x4(simd_quatf(angle: phi, axis: SIMD3<Float>(0, 1, 0)))
+    check(close(atan2(-m.columns.0.z, m.columns.0.x), phi), "rotation stored at finish is the anchor's turn about y")
+    check(close(TourGraph.wrap(3 * Float.pi), Float.pi) && abs(TourGraph.wrap(-7)) <= Float.pi, "angles wrap into -pi...pi")
+}
+
 if failures > 0 {
     print("\(failures) check(s) failed")
     exit(1)
