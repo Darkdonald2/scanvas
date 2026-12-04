@@ -28,6 +28,7 @@ struct PipeDetailView: View {
     @State private var showRawTransfer = false
     @State private var showAlign = false
     @State private var renaming = false
+    @State private var showInfo = false
     @State private var newName = ""
     @State private var confirmDelete = false
     @State private var loading = true
@@ -82,6 +83,7 @@ struct PipeDetailView: View {
                         Button { showRawTransfer = true } label: { Label("Send to computer", systemImage: "desktopcomputer") }
                     }
                     Button { showAlign = true } label: { Label("Align to drawing", systemImage: "scope") }
+                    ProjectInfoMenuItem { showInfo = true }
                     Button { newName = current.name; renaming = true } label: { Label("Rename", systemImage: "pencil") }
                     Button(role: .destructive) { confirmDelete = true } label: { Label("Delete", systemImage: "trash") }
                 } label: { Image(systemName: "ellipsis.circle") }
@@ -94,6 +96,7 @@ struct PipeDetailView: View {
         .sheet(isPresented: $showExport) {
             ExportView(project: current, sectionHeight: 1.2).environmentObject(store)
         }
+        .sheet(isPresented: $showInfo) { ProjectInfoSheet(projectID: project.id).environmentObject(store) }
         .sheet(isPresented: $showAlign) {
             AlignmentView(survey: survey, units: units) { updated in
                 survey = updated

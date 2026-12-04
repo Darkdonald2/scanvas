@@ -641,6 +641,7 @@ struct TourDetailView: View {
     @State private var progress = 0.0
     @State private var step = ""
     @State private var showReport = false
+    @State private var showInfo = false
     /// The stop (index) whose Retake / Delete choice is showing, after a long press on the map.
     @State private var stopActions: Int? = nil
     /// The stop (index) waiting for the user to confirm its deletion.
@@ -758,10 +759,12 @@ struct TourDetailView: View {
                     if nav.hasPanoramas {
                         Button { showExport = true } label: { Label("Share as web page", systemImage: "globe") }
                     }
+                    ProjectInfoMenuItem { showInfo = true }
                 } label: { Image(systemName: "ellipsis.circle") }
                 .disabled(building)
             }
         }
+        .sheet(isPresented: $showInfo) { ProjectInfoSheet(projectID: project.id).environmentObject(store) }
         // Opened once: coming back from a retake must not jump to the first stop.
         .task { if nav.openFolder == nil { nav.open(store.folder(for: project)) } }
         .onChange(of: useMotion) { _, on in nav.scene.setMotion(on) }

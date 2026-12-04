@@ -27,6 +27,7 @@ struct ProjectDetailView: View {
     @State private var showExport = false
     @State private var showRawTransfer = false
     @State private var renaming = false
+    @State private var showInfo = false
     @State private var newName = ""
     @State private var confirmDelete = false
     @State private var loading = true
@@ -83,6 +84,7 @@ struct ProjectDetailView: View {
                     if RawPackage.exists(for: current) {
                         Button { showRawTransfer = true } label: { Label("Send to computer", systemImage: "desktopcomputer") }
                     }
+                    ProjectInfoMenuItem { showInfo = true }
                     Button { newName = current.name; renaming = true } label: { Label("Rename", systemImage: "pencil") }
                     Button(role: .destructive) { confirmDelete = true } label: { Label("Delete", systemImage: "trash") }
                 } label: { Image(systemName: "ellipsis.circle") }
@@ -95,6 +97,7 @@ struct ProjectDetailView: View {
         .sheet(isPresented: $showExport) {
             ExportView(project: current, sectionHeight: Float(sectionHeight)).environmentObject(store)
         }
+        .sheet(isPresented: $showInfo) { ProjectInfoSheet(projectID: project.id).environmentObject(store) }
         .alert("Rename scan", isPresented: $renaming) {
             TextField("Name", text: $newName)
             Button("Save") { store.rename(current, to: newName) }
