@@ -111,6 +111,8 @@ struct SceneViewer: UIViewRepresentable {
             self.parent = parent
             super.init()
             camera.camera = SCNCamera()
+            // Measurement markers live in their own category (overlayMask); make sure the camera draws every category.
+            camera.camera?.categoryBitMask = -1
             camera.camera?.zNear = 0.03
             camera.camera?.zFar = 500
             camera.name = "viewer-camera"
