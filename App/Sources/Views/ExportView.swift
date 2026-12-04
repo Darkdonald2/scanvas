@@ -54,32 +54,37 @@ struct ExportView: View {
                     }
                 }
 
-                Section {
-                    Picker("CAD units (DXF)", selection: $cadUnitRaw) {
-                        ForEach(CADUnit.allCases) { Text($0.title).tag($0.rawValue) }
-                    }
-                    if project.kind != .room {
-                        Picker("Mesh detail", selection: $simplify) {
-                            Text("Full").tag(Float(0))
-                            Text("High (2 cm)").tag(Float(0.02))
-                            Text("Medium (5 cm)").tag(Float(0.05))
-                            Text("Low (10 cm)").tag(Float(0.10))
+                if project.kind != .tour {
+                    Section {
+                        Picker("CAD units (DXF)", selection: $cadUnitRaw) {
+                            ForEach(CADUnit.allCases) { Text($0.title).tag($0.rawValue) }
                         }
+                        if project.kind != .room {
+                            Picker("Mesh detail", selection: $simplify) {
+                                Text("Full").tag(Float(0))
+                                Text("High (2 cm)").tag(Float(0.02))
+                                Text("Medium (5 cm)").tag(Float(0.05))
+                                Text("Low (10 cm)").tag(Float(0.10))
+                            }
+                        }
+                        if project.kind == .space {
+                            Toggle("Colour by surface type", isOn: $colorByClass)
+                            Toggle("Separate walls, floor, ceiling…", isOn: $splitByClass)
+                            LabeledContent("Plan section height", value: UnitSystem(rawValue: unitsRaw)?.length(sectionHeight) ?? "")
+                        }
+                    } header: { Text("Options") } footer: {
+                        Text(project.kind == .pipe
+                             ? "For your drawing, pick Metres here: the DXF then pastes straight into a metre-based drawing at the aligned coordinates (set them on the Data tab). The plan background is cut through the scan at \(UnitSystem(rawValue: unitsRaw)?.length(sectionHeight) ?? "") above the floor."
+                             : project.kind == .space
+                             ? "Big scans make big CAD files. Use Medium or Low detail for DXF/IFC if AutoCAD or Revit feels slow. Change the section height on the Plan tab."
+                             : "Revit: open the IFC, or Insert › Import CAD for the DXF. AutoCAD: open the DXF directly.")
                     }
-                    if project.kind == .space {
-                        Toggle("Colour by surface type", isOn: $colorByClass)
-                        Toggle("Separate walls, floor, ceiling…", isOn: $splitByClass)
-                        LabeledContent("Plan section height", value: UnitSystem(rawValue: unitsRaw)?.length(sectionHeight) ?? "")
-                    }
-                } header: { Text("Options") } footer: {
-                    Text(project.kind == .pipe
-                         ? "For your drawing, pick Metres here: the DXF then pastes straight into a metre-based drawing at the aligned coordinates (set them on the Data tab). The plan background is cut through the scan at \(UnitSystem(rawValue: unitsRaw)?.length(sectionHeight) ?? "") above the floor."
-                         : project.kind == .space
-                         ? "Big scans make big CAD files. Use Medium or Low detail for DXF/IFC if AutoCAD or Revit feels slow. Change the section height on the Plan tab."
-                         : "Revit: open the IFC, or Insert › Import CAD for the DXF. AutoCAD: open the DXF directly.")
                 }
             }
-            .onAppear { if project.kind == .pipe { selected = ExportFormat.pipeDefaults } }
+            .onAppear {
+                if project.kind == .pipe { selected = ExportFormat.pipeDefaults }
+                if project.kind == .tour { selected = [.tourWeb] }
+            }
             .navigationTitle("Export")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
