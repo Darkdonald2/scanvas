@@ -210,9 +210,9 @@ do {
     let e = Coverage.depthSamples(depth: step, width: w, height: h, fx: fx, fy: fy, cx: cx, cy: cy, cameraToWorld: ident)
     let nearEdge = e.points.filter { p in
         let u = p.x / -p.z * fx + cx
-        return abs(u - 128) < 4.5
+        return abs(u - 126) < 3   // the samples at u = 124 and 128 straddle the edge (between 127 and 128)
     }
-    check(nearEdge.isEmpty, "no samples within one step of the depth edge")
+    check(nearEdge.isEmpty, "no samples whose neighbours straddle the depth edge")
     check(e.points.count < expected, "edge and missing depth remove samples (\(e.points.count) of \(expected))")
     check(e.points.allSatisfy { near($0.z, -1) || near($0.z, -3) }, "remaining samples are on one side or the other")
 
