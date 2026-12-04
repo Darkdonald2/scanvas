@@ -21,8 +21,7 @@ struct PipeDetailView: View {
     @State private var move: SIMD2<Float> = .zero
     @State private var lift: Float = 0
     @State private var resetToken = 0
-    @State private var measuring = false
-    @State private var measured: Float?
+    @StateObject private var measure = MeasureSession()
     @State private var thumbs: [Int: UIImage] = [:]
     @State private var selectedPhoto: PhotoSelection?
     @State private var showExport = false
@@ -49,8 +48,10 @@ struct PipeDetailView: View {
                     switch tab {
                     case .model:
                         if let scene {
-                            SceneViewer(scene: scene, mode: viewMode, floorY: survey.floorY, measuring: measuring,
-                                        move: move, lift: lift, resetToken: resetToken) { measured = $0 }
+                            SceneViewer(scene: scene, mode: viewMode, floorY: survey.floorY, measuring: measure.measuring,
+                                        move: move, lift: lift, resetToken: resetToken, onMeasure: { _ in },
+                                        heightMode: measure.heightMode, overlays: measure.overlays(units),
+                                        focus: measure.focus, onEvent: { measure.handle($0) })
                             modelOverlay
                         }
                     case .plan:
@@ -87,6 +88,9 @@ struct PipeDetailView: View {
             }
         }
         .sheet(isPresented: $showRawTransfer, onDismiss: { Task { await load() } }) { RawTransferView(project: current) }
+        .sheet(isPresented: $measure.showList) {
+            MeasurementsSheet(session: measure, units: units).presentationDetents([.medium, .large])
+        }
         .sheet(isPresented: $showExport) {
             ExportView(project: current, sectionHeight: 1.2).environmentObject(store)
         }
@@ -141,19 +145,12 @@ struct PipeDetailView: View {
                     LiftStick(value: $lift)
                 }
             }
-            if measuring {
-                Text(measured.map { "Distance: " + units.length($0) } ?? "Tap two points on the model")
-                    .font(.callout.weight(.semibold))
-                    .padding(.horizontal, 12).padding(.vertical, 8)
-                    .background(.ultraThinMaterial, in: Capsule())
+            if measure.measuring {
+                MeasureStatusBar(session: measure, units: units)
             }
             HStack {
                 Spacer()
-                Button { measuring.toggle(); measured = nil } label: {
-                    Image(systemName: "ruler").padding(10)
-                        .background(measuring ? Color.accentColor : Color(white: 0.2), in: Circle())
-                        .foregroundStyle(measuring ? Color.black : Color.white)
-                }
+                MeasureButtons(session: measure)
             }
         }
         .padding(12)
@@ -404,6 +401,7 @@ struct PipeDetailView: View {
             return (survey, scene, section, problem)
         }.value
         if let s = result.0 { survey = s }
+        measure.load(from: f.appendingPathComponent(ProjectFile.measurements))
         scene = result.1
         section = result.2
         errorMessage = result.3

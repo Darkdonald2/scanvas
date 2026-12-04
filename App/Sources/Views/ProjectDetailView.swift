@@ -23,8 +23,7 @@ struct ProjectDetailView: View {
     @State private var move: SIMD2<Float> = .zero
     @State private var lift: Float = 0
     @State private var resetToken = 0
-    @State private var measuring = false
-    @State private var measured: Float?
+    @StateObject private var measure = MeasureSession()
     @State private var showExport = false
     @State private var showRawTransfer = false
     @State private var renaming = false
@@ -47,7 +46,9 @@ struct ProjectDetailView: View {
                     ProgressView("Loading…").frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if tab == .model, let scene {
                     SceneViewer(scene: scene, mode: project.kind == .object ? .outside : viewMode, floorY: floorY,
-                                measuring: measuring, move: move, lift: lift, resetToken: resetToken) { measured = $0 }
+                                measuring: measure.measuring, move: move, lift: lift, resetToken: resetToken,
+                                onMeasure: { _ in }, heightMode: measure.heightMode, overlays: measure.overlays(units),
+                                focus: measure.focus, onEvent: { measure.handle($0) })
                     modelOverlay
                 } else if tab == .plan {
                     FloorPlanView(drawing: PlanDrawing(plan: project.kind == .room ? plan : nil, section: section, title: current.name, units: units))
@@ -80,6 +81,9 @@ struct ProjectDetailView: View {
             }
         }
         .sheet(isPresented: $showRawTransfer, onDismiss: { Task { await load() } }) { RawTransferView(project: current) }
+        .sheet(isPresented: $measure.showList) {
+            MeasurementsSheet(session: measure, units: units).presentationDetents([.medium, .large])
+        }
         .sheet(isPresented: $showExport) {
             ExportView(project: current, sectionHeight: Float(sectionHeight)).environmentObject(store)
         }
@@ -125,11 +129,8 @@ struct ProjectDetailView: View {
                     }
                 }
             }
-            if measuring {
-                Text(measured.map { "Distance: " + units.length($0) } ?? "Tap two points on the model")
-                    .font(.callout.weight(.semibold))
-                    .padding(.horizontal, 12).padding(.vertical, 8)
-                    .background(.ultraThinMaterial, in: Capsule())
+            if measure.measuring {
+                MeasureStatusBar(session: measure, units: units)
             }
             HStack {
                 if project.kind != .object {
@@ -139,11 +140,7 @@ struct ProjectDetailView: View {
                     .pickerStyle(.segmented).frame(maxWidth: 260)
                 }
                 Spacer()
-                Button { measuring.toggle(); measured = nil } label: {
-                    Image(systemName: "ruler").padding(10)
-                        .background(measuring ? Color.accentColor : Color(white: 0.2), in: Circle())
-                        .foregroundStyle(measuring ? .black : .white)
-                }
+                MeasureButtons(session: measure)
             }
         }
         .padding(12)
@@ -214,6 +211,7 @@ struct ProjectDetailView: View {
         mesh = result.1
         if project.kind == .space, let m = result.1 { floorY = m.floorHeight }
         if project.kind == .object { viewMode = .outside }
+        measure.load(from: folder.appendingPathComponent(ProjectFile.measurements))
         rebuildScene()
         loading = false
     }
