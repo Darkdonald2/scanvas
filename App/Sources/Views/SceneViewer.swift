@@ -46,6 +46,8 @@ struct SceneViewer: UIViewRepresentable {
     /// Up/down: +1 rises, −1 sinks.
     var lift: Float = 0
     var resetToken = 0
+    /// Plan G1 "Add view": a new token reports the camera's pose (model coordinates) through `onPose`.
+    var poseRequest: ViewPoseRequest? = nil
     var onMeasure: (Float?) -> Void
     /// One tap measures floor-to-ceiling height (rays along the model's +Y / −Y) instead of a distance.
     var heightMode = false
@@ -84,6 +86,7 @@ struct SceneViewer: UIViewRepresentable {
         let c = context.coordinator
         let old = c.parent
         c.parent = self
+        if let r = poseRequest, r.token != old.poseRequest?.token { c.reportPose(r) }
         let sceneChanged = view.scene !== scene
         if sceneChanged {
             view.scene = scene
@@ -165,6 +168,18 @@ struct SceneViewer: UIViewRepresentable {
 
         private func updateOrientation() {
             camera.simdOrientation = simd_quatf(angle: yaw, axis: SIMD3(0, 1, 0)) * simd_quatf(angle: pitch, axis: SIMD3(1, 0, 0))
+        }
+
+        /// Plan G1: the camera as it is shown now, in the model's stored coordinates (see `modelPoint`). Main thread.
+        func reportPose(_ request: ViewPoseRequest) {
+            guard let view, let scene = view.scene else { return }
+            let pov = view.pointOfView ?? camera
+            let shown = pov.presentation
+            let root = scene.rootNode
+            let position: SIMD3<Float> = root.simdConvertPosition(shown.simdWorldPosition, from: nil)
+            let orientation: simd_quatf = root.simdWorldOrientation.inverse * shown.simdWorldOrientation
+            let fov = Float(pov.camera?.fieldOfView ?? 60)
+            request.onPose(CameraPose(position: position, orientation: orientation, fov: fov))
         }
 
         @objc func looked(_ g: UIPanGestureRecognizer) {

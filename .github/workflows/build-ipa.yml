@@ -80,6 +80,12 @@ jobs:
         run: |
           swiftc -O App/Sources/Process/ProcessingState.swift Tests/ProcessingState/main.swift -o processing-state-test
           ./processing-state-test
+      # The fly-through video maths (plan G1): path through the saved views, quaternion turns, the tour's pan plan
+      # (uses TourGraph's heading convention). Foundation + simd only (see Tests/FlyThrough/main.swift).
+      - name: Test the fly-through path
+        run: |
+          swiftc -O App/Sources/Panorama/TourGraph.swift App/Sources/Export/FlyThroughPath.swift Tests/FlyThrough/main.swift -o fly-test
+          ./fly-test
       - name: Build
         run: bash make-ipa.command
       # The tour web export (plan B3) reads its page from the app bundle: check it was copied in with its marker.
