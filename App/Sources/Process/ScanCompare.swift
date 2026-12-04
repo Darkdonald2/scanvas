@@ -19,10 +19,12 @@ import simd
 // When the second-best distinct candidate scores almost as well (a symmetric room), the verdict is "uncertain" and
 // the app asks for three matching points instead of guessing.
 //
-// Distances: each A triangle centre stands for a disc of the triangle's size in its plane; a point's distance is
-// to the nearest such disc among A's centres within 6 cm (exact on flat surfaces, within a few millimetres on
-// curved ones). From 6 to 12 cm the nearest centre of a 3 cm thinned set is used, and from 12 to 30 cm that of
-// a 30 cm grid over the same set (about ±2 cm); beyond 30 cm a point has no counterpart.
+// Distances: each A triangle centre stands for a disc of the triangle's area, in the plane given by the normals of
+// the triangles within 5 cm averaged (single small triangles tilt with LiDAR noise). A point's distance is to the
+// disc of the nearest A centre within 6 cm: exact on flat surfaces, a few millimetres off on curved ones and at
+// edges. From 6 to 12 cm the nearest centre of a 3 cm thinned set is used, and from 12 to 30 cm that of a 30 cm
+// grid over the same set (about ±2 cm). Beyond 30 cm a point is "changed" when it lies inside the area and height
+// the first scan covered (a new object), and has "no counterpart" otherwise (a part the first scan never reached).
 
 /// Thresholds of the comparison, in one place.
 enum CompareLimits {
@@ -228,7 +230,8 @@ struct AlignmentResult {
 struct ChangeMap {
     /// Per vertex of B: ChangeClass raw value.
     var classes: [UInt8] = []
-    /// Per vertex of B: signed distance to A (metres; positive on the side A's faces point to); nan without counterpart.
+    /// Per vertex of B: signed distance to A (metres; positive on the side A's faces point to); infinity when over
+    /// 30 cm away inside the area A covered (changed); nan without counterpart.
     var distances: [Float] = []
     /// Per class (ChangeClass order): number of vertices and surface area of B (m², a third of each triangle per corner).
     var counts: [Int] = [0, 0, 0, 0]
@@ -245,7 +248,15 @@ struct ChangeMap {
 
 /// Everything prepared once for a pair of scans; aligning and classifying use it. Build it off the main thread.
 final class ScanComparison {
+    /// A as the ICP sees it (the shared target, as the camera refiner builds it).
     let targetA: SurfaceTarget
+    /// The same centres and grids with smoothed normals, for measuring distances.
+    let measureA: SurfaceTarget
+    /// Where the first scan has surface all around in plan, and its height range: beyond 30 cm from A, a point of
+    /// B inside both is new (red), outside is not covered by A (grey).
+    let footprintA: Footprint
+    let coveredLow: Float
+    let coveredHigh: Float
     /// A's centres thinned to one per 3 cm, searchable up to 30 cm.
     let wideA: SpatialGrid
     let samplesA: SurfaceSamples
@@ -279,7 +290,16 @@ final class ScanComparison {
         let sa = SurfaceSamples(points: pa, normals: na, spacing: CompareLimits.sampleVoxel)
         let la = ScanCompare.levels(sa)
         let lb = ScanCompare.levels(sb)
+        var measure = target
+        measure.normals = ScanCompare.smoothedNormals(target, radius: 0.05)
+        let ys = pa.map { $0.y }.sorted()
+        let low: Float = la.floor ?? ys[ys.count / 50]
+        let high: Float = la.ceiling ?? ys[ys.count - 1 - ys.count / 50]
         targetA = target
+        measureA = measure
+        footprintA = Footprint(pa, cell: CompareLimits.footprintCell)
+        coveredLow = low - 0.1
+        coveredHigh = max(high, low) + 0.1
         wideA = wide
         samplesA = sa
         samplesB = sb
@@ -295,14 +315,19 @@ final class ScanComparison {
 
     /// Signed distance from a point (A's coordinates) to A's surface, nil beyond 30 cm. See the file comment.
     func distance(_ p: SIMD3<Float>) -> Float? {
-        if let d = ScanCompare.discDistance(p, grid: targetA.fine, target: targetA, maxDist: 0.06) { return d }
-        if let j = targetA.medium.nearest(p, maxDist: 0.12, in: targetA.centres) {
-            return ScanCompare.signedEuclid(p, j, targetA)
+        if let d = ScanCompare.discDistance(p, grid: measureA.fine, target: measureA, maxDist: 0.06) { return d }
+        if let j = measureA.medium.nearest(p, maxDist: 0.12, in: measureA.centres) {
+            return ScanCompare.signedEuclid(p, j, measureA)
         }
-        if let j = wideA.nearest(p, maxDist: CompareLimits.noCounterpart, in: targetA.centres) {
-            return ScanCompare.signedEuclid(p, j, targetA)
+        if let j = wideA.nearest(p, maxDist: CompareLimits.noCounterpart, in: measureA.centres) {
+            return ScanCompare.signedEuclid(p, j, measureA)
         }
         return nil
+    }
+
+    /// True when `p` (A's coordinates) lies in the plan area and height range the first scan covered.
+    func covered(_ p: SIMD3<Float>) -> Bool {
+        p.y >= coveredLow && p.y <= coveredHigh && footprintA.inside(p)
     }
 
     /// Shares of B's samples within 2 and 5 cm of A with B moved by `pose`.
@@ -313,7 +338,7 @@ final class ScanComparison {
         var sum: Double = 0
         for q in s.points {
             let p = ScanCompare.apply(pose, q)
-            guard let d = ScanCompare.discDistance(p, grid: targetA.fine, target: targetA, maxDist: 0.06) else { continue }
+            guard let d = ScanCompare.discDistance(p, grid: measureA.fine, target: measureA, maxDist: 0.06) else { continue }
             let a = abs(d)
             if a < CompareLimits.unchanged { n2 += 1 }
             if a <= CompareLimits.changed {
@@ -501,8 +526,10 @@ final class ScanComparison {
                             guard ScanCompare.usable(q) else { continue }
                             let p = ScanCompare.apply(transform, q)
                             let d = self.distance(p)
-                            cp[i] = ChangeClass.of(distance: d).rawValue
-                            dp[i] = d ?? .nan
+                            var cls = ChangeClass.of(distance: d)
+                            if d == nil && self.covered(p) { cls = .changed }
+                            cp[i] = cls.rawValue
+                            dp[i] = d ?? (cls == .changed ? .infinity : .nan)
                         }
                     }
                 }
@@ -747,36 +774,59 @@ enum ScanCompare {
         return simd_dot(target.normals[j], d) < 0 ? -len : len
     }
 
-    /// Distance from `p` to the nearest disc (a centre's triangle patch) among the centres in `grid` within
-    /// `maxDist`, signed by that triangle's normal. Nil when no centre is that close.
+    /// Distance from `p` to the disc (the triangle patch) of the nearest centre in `grid` within `maxDist`, signed
+    /// by its normal. Nil when no centre is that close.
     static func discDistance(_ p: SIMD3<Float>, grid: SpatialGrid, target: SurfaceTarget, maxDist: Float) -> Float? {
-        let cell = grid.cell
-        let cx = Int(floor(p.x / cell)), cy = Int(floor(p.y / cell)), cz = Int(floor(p.z / cell))
-        let maxSq = maxDist * maxDist
-        let hasRadii = target.radii.count == target.centres.count
-        var best = Float.greatestFiniteMagnitude
-        var bestSigned: Float = 0
-        var found = false
-        for dx in -1...1 { for dy in -1...1 { for dz in -1...1 {
-            guard let list = grid.cells[SpatialGrid.key(cx + dx, cy + dy, cz + dz)] else { continue }
-            for i in list {
-                let k = Int(i)
-                let d: SIMD3<Float> = p - target.centres[k]
-                let d2 = simd_length_squared(d)
-                if d2 > maxSq { continue }
-                let perp = simd_dot(target.normals[k], d)
-                let along2 = max(0, d2 - perp * perp)
-                let radius: Float = hasRadii ? target.radii[k] : 0
-                let out = max(0, along2.squareRoot() - radius)
-                let dist = (perp * perp + out * out).squareRoot()
-                if dist < best {
-                    best = dist
-                    bestSigned = perp < 0 ? -dist : dist
-                    found = true
+        guard let k = grid.nearest(p, maxDist: maxDist, in: target.centres) else { return nil }
+        let d: SIMD3<Float> = p - target.centres[k]
+        let d2 = simd_length_squared(d)
+        let perp = simd_dot(target.normals[k], d)
+        let along2 = max(0, d2 - perp * perp)
+        let radius: Float = target.radii.count == target.centres.count ? target.radii[k] : 0
+        let out = max(0, along2.squareRoot() - radius)
+        let dist = (perp * perp + out * out).squareRoot()
+        return perp < 0 ? -dist : dist
+    }
+
+    /// Each centre's normal averaged (area-weighted) with those of the centres within `radius` (at most the fine
+    /// cell, 6 cm) that face within about 45° of it. Runs on all cores.
+    static func smoothedNormals(_ t: SurfaceTarget, radius: Float) -> [SIMD3<Float>] {
+        var out = t.normals
+        let n = t.centres.count
+        guard n > 0, t.normals.count == n else { return out }
+        let cell = t.fine.cell
+        let r2 = radius * radius
+        let weighted = t.radii.count == n
+        let chunk = 16_384
+        let chunks = (n + chunk - 1) / chunk
+        out.withUnsafeMutableBufferPointer { buf in
+            guard let base = buf.baseAddress else { return }
+            DispatchQueue.concurrentPerform(iterations: chunks) { k in
+                let from = k * chunk
+                let to = min(n, from + chunk)
+                for i in from..<to {
+                    let p = t.centres[i], ni = t.normals[i]
+                    let cx = Int(floor(p.x / cell)), cy = Int(floor(p.y / cell)), cz = Int(floor(p.z / cell))
+                    var sum = SIMD3<Float>(repeating: 0)
+                    for dx in -1...1 { for dy in -1...1 { for dz in -1...1 {
+                        guard let list = t.fine.cells[SpatialGrid.key(cx + dx, cy + dy, cz + dz)] else { continue }
+                        for j32 in list {
+                            let j = Int(j32)
+                            if simd_distance_squared(t.centres[j], p) > r2 { continue }
+                            let nj = t.normals[j]
+                            let dot = simd_dot(nj, ni)
+                            if abs(dot) < 0.7 { continue }
+                            let w: Float = weighted ? t.radii[j] * t.radii[j] : 1
+                            let facing: SIMD3<Float> = dot < 0 ? -nj : nj
+                            sum += facing * w
+                        }
+                    } } }
+                    let len = simd_length(sum)
+                    if len > 1e-9 { base[i] = sum / len }
                 }
             }
-        } } }
-        return found ? bestSigned : nil
+        }
+        return out
     }
 
     /// Floor (lowest strong peak) and ceiling (highest strong peak) of the near-horizontal samples' heights.

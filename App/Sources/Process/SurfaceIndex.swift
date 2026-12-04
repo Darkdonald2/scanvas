@@ -50,8 +50,8 @@ struct SpatialGrid {
 struct SurfaceTarget {
     var centres: [SIMD3<Float>] = []
     var normals: [SIMD3<Float>] = []
-    /// Only filled when asked for (`keepRadii`): each kept triangle's largest centre-to-corner distance, scaled up
-    /// by √step when triangles were skipped, so a centre stands for the patch of surface around it.
+    /// Only filled when asked for (`keepRadii`): the radius of a disc with the kept triangle's area, scaled up by
+    /// √step when triangles were skipped, so a centre stands for the patch of surface around it.
     var radii: [Float] = []
     /// Every `step`-th triangle was kept (1 = all).
     var step = 1
@@ -82,7 +82,8 @@ struct SurfaceTarget {
             centres.append(centre)
             normals.append(n / len)
             if keepRadii {
-                let r: Float = max(simd_distance(a, centre), simd_distance(b, centre), simd_distance(c, centre))
+                let area: Float = len / 2
+                let r: Float = (area / Float.pi).squareRoot()
                 radii.append(r * radiusScale)
             }
             fine.insert(index, centre)

@@ -541,6 +541,10 @@ do {
     // Here only about 60% of B can lie on A, so "uncertain" is acceptable; a wrong transform is not.
     summarize(name, o, expectGood: false)
     if let o { check(o.error < tolerance && o.yawError < yawTolerance, "\(name): transform within 1 cm and 0.5°") }
+    if let o, let c = o.changes {
+        let unseenGrey = share(o.b, c, of: .noCounterpart) { o.b.room[$0].x < 0.4 * base.w - 0.3 }
+        check(unseenGrey > 0.9, "\(name): \(f(unseenGrey * 100, 1))% of the part the first scan never reached is grey, not red")
+    }
 }
 
 do {
