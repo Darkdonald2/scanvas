@@ -102,3 +102,16 @@ extension MeshData {
         return m
     }
 }
+
+extension MeshData {
+    /// Plan A5: fills small, flat holes (see `HoleFill` for the rules). New vertices and triangles are appended at
+    /// the end; normals, colours and classes are extended when the mesh has them. Nothing changes if nothing is filled.
+    mutating func fillSmallHoles() -> HoleFill.Report {
+        // Moved out and back so the arrays are passed without overlapping access to `self` (and without copies).
+        var p = positions, n = normals, c = colors, i = indices, f = faceClasses
+        positions = []; normals = []; colors = []; indices = []; faceClasses = []
+        let report = HoleFill.fill(positions: &p, normals: &n, colors: &c, indices: &i, faceClasses: &f)
+        positions = p; normals = n; colors = c; indices = i; faceClasses = f
+        return report
+    }
+}

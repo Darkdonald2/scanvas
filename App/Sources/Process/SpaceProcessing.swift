@@ -5,8 +5,10 @@ import SceneKit
 /// Shared by Space scans and Pipe surveys.
 enum SpaceProcessing {
     /// Writes mesh.bin (and textured.bin + textures when photos were captured) into `folder`.
-    /// Returns the final mesh and a scene suitable for the thumbnail.
+    /// Returns the final mesh and a scene suitable for the thumbnail. `fillHoles` (plan A5, Space scans only;
+    /// Pipes leave it off) fills small flat holes after colouring and before the mesh is saved and textured.
     static func process(_ collected: MeshData, scanner: MeshScanner, folder: URL, smooth: Bool, colour: Bool,
+                        fillHoles: Bool = false,
                         report reportProgress: @escaping (String, Double) -> Void) throws -> (MeshData, SCNScene) {
         // Remember the step and memory use on disk, so if the app is closed mid-way the next launch can say where.
         func report(_ text: String, _ value: Double) {
@@ -46,6 +48,15 @@ enum SpaceProcessing {
             report("Colouring mesh…", 0.02)
             scanner.colourize(&mesh) { p in report("Colouring mesh…", 0.02 + 0.08 * p) }
         }
+        if fillHoles {
+            // After colouring, so a new centre vertex takes the average colour of its rim (colourize would leave a
+            // vertex over a real opening grey). The filled triangles are ordinary triangles from here on: the
+            // texturer gives them a photo only if one really sees a surface there, otherwise they go with the
+            // other unseen triangles into the vertex-coloured part.
+            report("Filling small holes…", 0.1)
+            let filled = mesh.fillSmallHoles()
+            log.append(filled.summary)
+        }
         try mesh.write(to: folder.appendingPathComponent(ProjectFile.mesh))
         if colour {
             var frames = scanner.photoKeyframes()
@@ -76,7 +87,7 @@ enum SpaceProcessing {
         scanner.clearKeyframes()
         try? FileManager.default.removeItem(at: photos)
         report("Saving…", 0.97)
-        let settings = "settings: clean \(clean), refine \(refine), smooth \(smooth), compact \(Texturer.compactCharts), full-res \(Keyframe.fullResolution)"
+        let settings = "settings: clean \(clean), refine \(refine), smooth \(smooth), fill holes \(fillHoles), compact \(Texturer.compactCharts), full-res \(Keyframe.fullResolution)"
         try? ([settings] + log).joined(separator: "\n").write(to: folder.appendingPathComponent("processing.txt"), atomically: true, encoding: .utf8)
         // The thumbnail uses the coloured mesh: loading every full-size texture page just for a small picture
         // used close to a gigabyte on long scans.
