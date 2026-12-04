@@ -88,7 +88,7 @@ Files: `Capture/MeshScanner.swift`, `Capture/MeshScanView.swift`, `Capture/RawRe
 - Done when: compiles; `processing` log line reports how many frames were held back.
 - **Checkpoint**: owner scans one room; expected report "N photos dropped" near zero.
 
-### A3. Coverage model (pure logic + test)
+### A3. Coverage model (pure logic + test) (done, PR #14)
 - New file `Process/Coverage.swift`, Foundation + simd only. Voxel hash of 10 cm cells keyed by integer
   coordinates. For each saved keyframe, sample depth points (reuse the down-sampled depth already produced for
   the refiner) and record per cell: best score so far, where score = f(distance, angle to normal, sharpness
@@ -97,7 +97,7 @@ Files: `Capture/MeshScanner.swift`, `Capture/MeshScanView.swift`, `Capture/RawRe
 - Test `Tests/Coverage/main.swift`: synthetic wall seen head-on at 1 m is good; at 5 m or 80° is weak; unseen is none.
 - Add the test to the "Build IPA" workflow.
 
-### A4. Coverage view while scanning
+### A4. Coverage view while scanning (done, PR #18)
 - Colour the live mesh by coverage. RealityKit's scene-understanding mesh cannot be recoloured per vertex, so
   draw an overlay: for each `ARMeshAnchor` build a `MeshResource` from its geometry with a vertex-colour or,
   simpler and cheaper, split faces into three sub-meshes by level and give each an `UnlitMaterial` with alpha
@@ -108,7 +108,7 @@ Files: `Capture/MeshScanner.swift`, `Capture/MeshScanView.swift`, `Capture/RawRe
 - Done when: compiles; overlay code is isolated in one type (`CoverageOverlay`) so it can be removed if it
   proves too heavy on the phone.
 
-### A5. Finish check and small-hole fill
+### A5. Finish check and small-hole fill (done, PR #22)
 - On Finish, show coverage summary ("82% well covered, 11% weak, 7% not photographed") from A3 over the final
   mesh, with "Keep scanning" and "Finish anyway".
 - Hole fill in `MeshCleaner`: find boundary loops (edges with one face). Fill a loop only if all hold: ≤ 40
@@ -125,7 +125,7 @@ Files: `Capture/MeshScanner.swift`, `Capture/MeshScanView.swift`, `Capture/RawRe
 
 Files: `Panorama/Tour.swift`, `Panorama/PanoramaCapture.swift`, `Panorama/PanoramaViewer.swift`.
 
-### B1. Links along the walked path
+### B1. Links along the walked path (done, PR #15)
 - While `phase == .walking`, record the camera position every 0.25 m into the tour (`path: [[Float]]?`
   per leg, stored in `tour.json` as an optional `legs: [Leg]` with `from`, `to`, `points`).
 - New link rule in `Tour.links(of:)`: (1) stops joined by a recorded leg are always linked; (2) two other
@@ -136,7 +136,7 @@ Files: `Panorama/Tour.swift`, `Panorama/PanoramaCapture.swift`, `Panorama/Panora
   walk around a corner links consecutive stops but not the two ends through the wall.
 - Draw the walked path under the dots in `TourMap`.
 
-### B2. Retake or delete a stop
+### B2. Retake or delete a stop (done, PR #17)
 - In `TourDetailView`, long-press a stop on the map: "Retake" and "Delete".
 - Delete: remove the stop and its folder, drop its legs, join its two neighbours with a direct link flag.
 - Retake needs a live session, which has no shared world map with the old one. So: Retake opens capture for a
@@ -146,7 +146,7 @@ Files: `Panorama/Tour.swift`, `Panorama/PanoramaCapture.swift`, `Panorama/Panora
   from the original.
 - **Checkpoint**: owner checks arrows around a corner and retakes one stop.
 
-### B3. Share a tour as a web page
+### B3. Share a tour as a web page (done, PR #20)
 - Export folder: `index.html`, `tour.json`, `stops/NN.jpg` (re-encoded at 4096 wide, quality 0.8), zipped
   with the existing `Exporter.zipFolder`.
 - `index.html` is self-contained (no CDN, works from `file://` and from any static host): a small WebGL
@@ -159,11 +159,11 @@ Files: `Panorama/Tour.swift`, `Panorama/PanoramaCapture.swift`, `Panorama/Panora
   tested here; do it.
 - Add `.tour` to `Exporter` (currently returns `[]`) with format `tourWeb`.
 
-### B4. Floors
+### B4. Floors (done, PR #26)
 - Cluster stop heights (1D, gap > 1.8 m starts a new floor). `floor: Int?` per stop. Map shows one floor at a
   time with a switch; links between floors are drawn as a stairs icon. Viewer and web export honour it.
 
-### B5. Add stops to an existing tour
+### B5. Add stops to an existing tour (done, PR #26)
 - Reopen capture on an existing tour: the owner stands on a chosen existing stop facing the thumbnail
   direction (same mechanism as B2), taps "I'm here"; that fixes the transform between the new session and the
   tour's coordinates (translation + yaw). New stops are converted into tour coordinates on save.
@@ -177,7 +177,7 @@ Files: `Panorama/Tour.swift`, `Panorama/PanoramaCapture.swift`, `Panorama/Panora
 
 Files: `Panorama/PanoramaCapture.swift`, `Panorama/PanoramaStitcher.swift`.
 
-### C1. Bright-window handling
+### C1. Bright-window handling (done, PR #25)
 - Exposure is locked after the first photo, which blows out windows. At each dot, read the frame's luminance
   histogram; if more than 8% of pixels are clipped, take a second photo at −2 EV (unlock, set
   `exposureTargetBias`, wait for `isAdjustingExposure == false` or 0.6 s, capture, restore the lock).
@@ -187,13 +187,13 @@ Files: `Panorama/PanoramaCapture.swift`, `Panorama/PanoramaStitcher.swift`.
   phone must be held still, so only take the second while `speed < 12°/s`, else skip it.
 - Stitcher test: add a synthetic case with a clipped region to `Tests/Panorama/main.swift`.
 
-### C2. Clean floor patch
+### C2. Clean floor patch (done, PR #25)
 - The bottom of the sphere shows feet and shadow. After stitching, for pitch below −70° fill from the
   surrounding ring: take the ring at −62° to −70°, and fill inward with a polar push-pull (the texturer's
   push-pull idea applied in a polar-projected square of the nadir). Option "Floor patch": Off / Blur / Logo
   disc (a plain dark disc with the scan name). Default Blur.
 
-### C3. Share and sizes
+### C3. Share and sizes (done, PR #25)
 - Share sheet for the panorama with size choice (full, 4096, 2048); GPano XMP is already written, keep it on
   the resized copies. Gravity levelling: the capture's yaw/pitch come from ARKit, which is gravity-aligned, so
   only verify the horizon line in the stitcher test rather than adding correction.
@@ -203,12 +203,12 @@ Files: `Panorama/PanoramaCapture.swift`, `Panorama/PanoramaStitcher.swift`.
 
 ## Phase D. Measuring and quantities
 
-### D1. Saved measurements
+### D1. Saved measurements (done, PR #16)
 - `measurements.json` per project: `[{id, a, b, label?}]` in model coordinates. The viewer's tap-to-measure
   gains "Save", a list sheet, rename, delete. Saved lines are drawn when the list is open.
 - Height mode: tap one point; cast up and down along Y against the mesh to get floor-to-ceiling height.
 
-### D2. Area and volume
+### D2. Area and volume (done, PR #19)
 - Room scans: floor area from the plan polygon(s), wall area per wall minus openings, volume = area × height.
   Add to the project page and to the CSV export.
 - Space scans: floor area = area of near-horizontal faces within 15 cm of the lowest dominant height
@@ -216,7 +216,7 @@ Files: `Panorama/PanoramaCapture.swift`, `Panorama/PanoramaStitcher.swift`.
   (boundary edge share < 2%), otherwise show "not available: the scan has openings". Label all Space numbers
   "approximate". Pure logic with a test (unit cube → 1 m², 1 m³).
 
-### D3. E57 and measurement export
+### D3. E57 and measurement export (done, PR #19 and 31)
 - E57 is a binary format with an XML section; write the minimal single-scan form (Cartesian XYZ + RGB, no
   compression). If it cannot be verified against a reader in this workspace (try `pip install pye57` in the
   Python 3.12 venv), **do not ship it**; say so and leave PLY/PTS as the point-cloud route.
@@ -227,11 +227,11 @@ Files: `Panorama/PanoramaCapture.swift`, `Panorama/PanoramaStitcher.swift`.
 
 ## Phase E. Library and everyday use
 
-### E1. Folders, search, notes
+### E1. Folders, search, notes (done, PR #21)
 - `ScanProject` gains optional `folder: String?`, `notes: String?`, `place: String?`. Home gets a search field
   (name, notes, folder), a folder filter row, and "Move to folder" in the context menu. No nested folders.
 
-### E2. Processing in the background
+### E2. Processing in the background (done, PR #27)
 - Space processing currently needs the app in front. Use `UIApplication.beginBackgroundTask` to finish short
   work, and for long work `BGProcessingTask` (`BGTaskScheduler`, identifier in `Info.plist`
   `BGTaskSchedulerPermittedIdentifiers`, `UIBackgroundModes: processing`). Make `SpaceProcessing` resumable at
@@ -241,7 +241,7 @@ Files: `Panorama/PanoramaCapture.swift`, `Panorama/PanoramaStitcher.swift`.
   always resumes from the last stage when the app is reopened. Say this in the UI text.
 - **Checkpoint**: owner starts processing, leaves the app, returns.
 
-### E3. Low light
+### E3. Low light (done, PR #21)
 - From `ARFrame.lightEstimate.ambientIntensity`: below about 150 lumens show "Too dark for good photos" with a
   torch button (`AVCaptureDevice.torchMode` on `configurableCaptureDeviceForPrimaryCamera`). In Space, 360 and Tour.
 
@@ -255,12 +255,12 @@ Files: `Panorama/PanoramaCapture.swift`, `Panorama/PanoramaStitcher.swift`.
 
 ## Phase F. Site inspection
 
-### F1. Pinned notes
+### F1. Pinned notes (done, PR #24)
 - `notes.json`: `[{id, position, normal, title, text, photo?, severity?, date}]`. In the viewer: "Add note"
   mode, tap a point, sheet with title, text, severity (Info / Minor / Major), photo from camera or library
   (stored in `Notes/<id>.jpg`). Pins are billboards coloured by severity; tapping opens the note.
 
-### F2. Inspection report (PDF)
+### F2. Inspection report (PDF) (done, PR #24)
 - `UIGraphicsPDFRenderer`, A4: cover (scan name, date, place, thumbnail), overview render of the model with
   numbered pins (SceneKit `snapshot()` from a top view and one perspective view), then one block per note:
   number, title, severity, text, photo, a close-up render looking at the pin, and its coordinates. Then saved
@@ -279,18 +279,18 @@ Files: `Panorama/PanoramaCapture.swift`, `Panorama/PanoramaStitcher.swift`.
 
 ## Phase G. Sharing and output
 
-### G1. Fly-through video
+### G1. Fly-through video (done, PR #29)
 - Path: for tours, the stop sequence; for Space scans, keyframes the user sets in the inside view ("Add view").
   Catmull-Rom between them. Render with `SCNRenderer` off-screen into `AVAssetWriter` (H.264, 1080p, 30 fps).
   Progress and cancel. Memory: reuse one pixel buffer pool.
 
-### G2. Automatic transfer to Studio
+### G2. Automatic transfer to Studio (done, PR #30)
 - App side only (Studio is out of scope): when a raw capture finishes and a Studio was seen on Bonjour in the
   last session, offer "Send now" on the finish screen and add a setting "Send raw scans automatically on Wi-Fi".
   Reuse `RawTransferView`'s sender; make it resumable only if the existing protocol already supports ranges;
   if it needs a Studio change, note it for later and do not change `studio/`.
 
-### G3. View in the room (AR)
+### G3. View in the room (AR) (done, PR #29)
 - Object and Space models placed with `ARView` on a tapped plane at real scale (`ModelEntity` from the USDZ
   the app already writes), with rotate and move gestures. Quick Look (`QLPreviewController` with the USDZ) is
   the low-risk first step; ship that first, custom placement second.
@@ -300,25 +300,25 @@ Files: `Panorama/PanoramaCapture.swift`, `Panorama/PanoramaStitcher.swift`.
 
 ## Phase H. App Store readiness (only when the owner decides to go public)
 
-### H1. Network permission
+### H1. Network permission (done, PR #28)
 - Replace `NSAllowsArbitraryLoads: true` with `NSAllowsLocalNetworking` only. Check every `URLSession` use
   still works over plain HTTP to a local address (it should: local networking is exempt).
 
-### H2. Non-LiDAR devices
+### H2. Non-LiDAR devices (done, PR #28)
 - `ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh)` and `RoomCaptureSession.isSupported`:
   hide or explain Room, Space and Pipes on devices without LiDAR; 360 Photo and Tour work everywhere.
 
-### H3. First-run guide and privacy
+### H3. First-run guide and privacy (done, PR #28)
 - Three screens on first launch (what each mode is for; LiDAR needs a Pro iPhone or iPad; Studio is optional
   and free). Privacy policy: write `docs/privacy.html` (scans stay on the device; sent only to the user's own
   computer on the local network; no accounts, no analytics), host with GitHub Pages, link it in Settings.
   Verify the "no analytics" claim against the code before writing it.
 
-### H4. iPad and versioning
+### H4. iPad and versioning (versioning done, PR #28; iPad layout audit still open)
 - iPad now rotates: check each screen's layout in landscape in code (fixed frames, `padding(.bottom, 30)`
   assumptions). Set `MARKETING_VERSION` from a single place and bump it per release (1.1.0 for Phase A, and so on).
 
-### H5. Listing material
+### H5. Listing material (done, PR #28)
 - Draft the store text (name, subtitle, description, keywords, review notes saying Studio transfer is
   optional). Screenshots must come from the owner's phone; list exactly which screens to capture.
 - **Checkpoint**: owner reviews everything before any submission. Submitting is the owner's action.

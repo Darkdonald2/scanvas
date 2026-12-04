@@ -187,6 +187,42 @@ to `main` trigger the builds. Studio-only changes don't rebuild the ipa.
 
 ## 8. Recent fixes (newest first)
 
+- **Plan execution, 5 December 2026 (PRs #14 to #31).** Built by parallel agents, each reviewed before merge;
+  **none of it has been run on a phone**. `PLAN.md` marks what is done. Backup of the last phone-tested app:
+  branch `backup/before-plan`, release `app-2026.11.30-b57`, TestFlight build 11. Summary by area (details are
+  in each PR's description):
+  - *Capture (A3, A4, A5)*: `Process/Coverage.swift` (10 cm cells, best photo score per cell; fed per saved
+    photo, and per recorded raw frame in raw mode), `Capture/CoverageOverlay.swift` + `Process/CoverageOverlayLogic.swift`
+    (green/amber tint over the live mesh, eye button, self-throttling, triangles sent in both windings),
+    `Process/FinishCheck.swift` + `Capture/FinishCheckSheet.swift` (sheet at Finish when ≥ 8 % unphotographed or
+    ≥ 25 % weak), `Process/HoleFill.swift` (flat loops ≤ 40 edges and ≤ 0.25 m; never caps an outer border).
+  - *Tour (B1 to B5)*: `Panorama/TourGraph.swift` (links follow walked legs; delete repairs legs; floors from
+    heights; session-to-tour alignment), `Panorama/TourRetake.swift`, `Panorama/TourExtend.swift` (ARWorldMap
+    `worldmap.bin` + manual "I'm here"), `Export/TourWebExport.swift` + `App/Resources/TourViewer.html`
+    (self-contained web viewer; browser test `node Tests/TourViewer/run.js`, not in CI).
+  - *360 (C1 to C3)*: second darker photo at blown-out dots, fused in `PanoramaStitcher`; nadir floor patch
+    (Off / Blur / Disc); share sizes. Without dark photos and with the patch off the output is bit-identical
+    to before (hash-checked in CI).
+  - *Measuring (D1 to D3)*: `Models/SavedMeasurement.swift`, `Views/MeasurementsUI.swift`, height mode,
+    `Process/Quantities.swift` + `Views/QuantitiesUI.swift`, measurements in CSV and DXF (layer `MEASURE`),
+    `Export/E57Writer.swift` (byte-identical to `Tests/E57/e57_reference.py`, which three readers verified).
+  - *Library (E1, E3)*: folder/notes/place on `ScanProject`, search and folder chips on Home,
+    `Views/ProjectInfoSheet.swift`; `Capture/LowLight.swift` + `Capture/Torch.swift`.
+  - *Processing (E2)*: steps mesh → refine → texture → finish with state in `processing.json` and inputs in
+    `Scans/<id>/Processing/` (`Process/ProcessingState.swift`, `Process/BackgroundProcessing.swift`
+    `ProcessingCenter`); BGProcessingTask; "Continue processing" banner; Settings › "Resume after leaving the
+    app" (off = in memory as before). **First thing to test; switch it off if Space processing misbehaves.**
+  - *Inspection (F1, F2)*: `Models/PinnedNote.swift`, `Views/NotesUI.swift`, `Export/InspectionReport.swift`,
+    `Export/ReportLayout.swift`. One tap router in `SceneViewer`: pin → add note → measure.
+  - *Sharing (G1 to G3)*: `Views/ARQuickLook.swift` (Quick Look; Space USDZ made on demand; metersPerUnit of
+    SceneKit's writer unconfirmed), `Export/FlyThroughPath.swift` + `FlyThroughVideo.swift` + `Views/FlyThroughUI.swift`,
+    `Process/StudioTransfer.swift` + `StudioAutoSend.swift` + `StudioSendLogic.swift` (Send now; automatic
+    sending off by default; retries re-send everything because Studio has no have-check).
+  - *Readiness (H1, H2, H3, H5, version 1.1.0)*: `NSAllowsArbitraryLoads` removed (typed dotted names are
+    resolved to IPv4 in `Util/LocalAddress.swift`, called from `StudioTransfer.send`), `Util/DeviceSupport.swift`,
+    `Views/WelcomeGuide.swift`, `docs/privacy.html` (+ bundled copy), `docs/app-store/`.
+  - *TestFlight*: each run creates a development certificate; `ci/revoke_ci_certs.py` now revokes the
+    API-created ones before and after signing (the account had hit its limit).
 - **Exposure lock waits for the camera** (3 December 2026, review change to A2). The lock used to be applied as
   soon as tracking had been steady 1.5 s, which could freeze exposure half way through an adjustment. It is now
   applied when the A2 exposure wait ends (camera no longer adjusting, or the 2 s cap), and raw photos start
@@ -346,6 +382,18 @@ to `main` trigger the builds. Studio-only changes don't rebuild the ipa.
 
 ## 9. Known issues and next steps
 
+- **Owner checklist for the 5 December work (nothing was run on a phone):** (1) Space scan processed on the
+  phone, with and without leaving the app; (2) send a raw scan to Studio by discovery and by typed IP, then
+  Get processed model; (3) coverage view colours and frame rate (`coverage view:` line in Processing details);
+  (4) tour: arrows round a corner, retake, delete, add stops, floors, web page on another device; (5) 360
+  facing a window, floor patch; (6) measurements against a tape, `MEASURE` layer in AutoCAD, E57 in
+  CloudCompare or ReCap; (7) notes and the inspection PDF; (8) View in AR scale, fly-through video;
+  (9) first-run guide, Settings › Privacy policy.
+- Owner actions for the store: contact email in `docs/privacy.html` and `App/Resources/privacy.html` (keep them
+  identical), switch on GitHub Pages (main, /docs), rename the App Store Connect record (see `docs/app-store/listing.md`).
+- Later Studio idea (not built): `GET /have/<transfer>` and write-then-rename uploads, so a retried send skips
+  files Studio already has.
+- Still open from the plan: iPad layout audit (H4), tapping the "is ready" notification opens the app but not the scan.
 - Plan A2 checkpoint: scan one room with photo textures on and check ⋯ › Processing details. "start hold"
   should show a second or two held back at the start, and the camera refinement line should drop close to zero
   photos (it was about 40 of 507 before). If the badge stays yellow for long in plain or dim rooms, look at the
@@ -360,8 +408,7 @@ to `main` trigger the builds. Studio-only changes don't rebuild the ipa.
 - Studio spends about 40 % of its time lining photos up with the phone's mesh (`align_to_phone_mesh`); using
   fewer points per photo there is an easy speed-up that hasn't been tried.
 - About 6 % of the surface gets no photo (hidden in every photo) and shows the blurry fused colour.
-- Tour: no export yet (a self-contained web viewer would be the natural one); links ignore walls; eye height
-  is assumed.
+- Tour: eye height is still assumed (1.45 m). A stop on a stair landing can merge two floors.
 - Studio's camera refinement can't remove slow drift around a loop. Pose-graph optimisation with loop closure is
   the next big step for long scans.
 - Ultra is slow (18 min) and heavy; High is the sensible default.
