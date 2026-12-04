@@ -3,7 +3,7 @@ import simd
 
 enum ExportFormat: String, CaseIterable, Identifiable {
     case pipeReport, pipeDXF, pipeIFC, pipeCSV, pipePNG
-    case dxfPlan, dxf3D, ifc, pdfPlan, pngPlan, obj, usdz, roomPlanUSDZ, glb, stl, ply, pts, xyz, csv
+    case dxfPlan, dxf3D, ifc, pdfPlan, pngPlan, obj, usdz, roomPlanUSDZ, glb, stl, ply, pts, xyz, e57, csv
     case tourWeb
     /// Plan F2: pinned notes with photos and close-ups, measurements and quantities (InspectionReport.swift).
     case inspectionPDF
@@ -25,6 +25,7 @@ enum ExportFormat: String, CaseIterable, Identifiable {
         case .ply: return "Mesh · PLY"
         case .pts: return "Point cloud · PTS"
         case .xyz: return "Point cloud · XYZ"
+        case .e57: return "Point cloud · E57"
         case .csv: return "Measurements · CSV"
         case .pipeReport: return "Survey report · PDF"
         case .pipeDXF: return "Pipe drawing · DXF"
@@ -51,6 +52,7 @@ enum ExportFormat: String, CaseIterable, Identifiable {
         case .ply: return "CloudCompare, MeshLab, Blender (with colours)."
         case .pts: return "Autodesk ReCap → RCP for AutoCAD / Revit point clouds."
         case .xyz: return "Any point-cloud tool."
+        case .e57: return "Autodesk ReCap, CloudCompare and other point-cloud tools (ASTM E57, with colours). Always in metres, whatever the CAD units."
         case .csv: return "Wall lengths, heights, openings, areas, volume and saved measurements for Excel."
         case .pipeReport: return "Plan with flow arrows and falls, run and segment tables, invert levels, and photos with the pipes drawn on."
         case .pipeDXF: return "AutoCAD: one layer per system (P-WP, P-SP…), 2D polylines, 3D polylines at true levels, fittings, labels, invert levels."
@@ -75,6 +77,7 @@ enum ExportFormat: String, CaseIterable, Identifiable {
         case .ply: return "ply"
         case .pts: return "pts"
         case .xyz: return "xyz"
+        case .e57: return "e57"
         case .csv, .pipeCSV: return "csv"
         case .pipeReport: return "pdf"
         case .pipeDXF: return "dxf"
@@ -91,7 +94,7 @@ enum ExportFormat: String, CaseIterable, Identifiable {
         case .dxf3D: return "-3d"
         case .pdfPlan, .pngPlan: return "-plan"
         case .roomPlanUSDZ: return "-roomplan"
-        case .pts, .xyz: return "-points"
+        case .pts, .xyz, .e57: return "-points"
         case .pipeReport: return "-report"
         case .pipeDXF, .pipeIFC: return "-pipes"
         case .pipeCSV: return "-schedule"
@@ -107,11 +110,11 @@ enum ExportFormat: String, CaseIterable, Identifiable {
         case .room:
             return allCases.filter { $0 != .tourWeb && ($0 != .roomPlanUSDZ || hasRoomPlanUSDZ) }
         case .space:
-            return [.dxfPlan, .dxf3D, .ifc, .pdfPlan, .pngPlan, .obj, .usdz, .glb, .stl, .ply, .pts, .xyz, .csv, .inspectionPDF]
+            return [.dxfPlan, .dxf3D, .ifc, .pdfPlan, .pngPlan, .obj, .usdz, .glb, .stl, .ply, .pts, .xyz, .e57, .csv, .inspectionPDF]
         case .object:
-            return [.usdz, .obj, .glb, .stl, .ply, .dxf3D, .ifc, .pts, .xyz, .csv, .inspectionPDF]
+            return [.usdz, .obj, .glb, .stl, .ply, .dxf3D, .ifc, .pts, .xyz, .e57, .csv, .inspectionPDF]
         case .pipe:
-            return [.pipeReport, .pipeDXF, .pipeIFC, .pipeCSV, .pipePNG, .obj, .usdz, .glb, .ply, .pts, .inspectionPDF]
+            return [.pipeReport, .pipeDXF, .pipeIFC, .pipeCSV, .pipePNG, .obj, .usdz, .glb, .ply, .pts, .e57, .inspectionPDF]
         case .panorama:
             return []          // shared straight from its own page
         case .tour:
@@ -279,6 +282,9 @@ enum Exporter {
                 try MeshFormats.pts(mesh, floor: floor, to: url)
             case .xyz:
                 try MeshFormats.xyz(mesh, floor: floor, to: url)
+            case .e57:
+                // Metres regardless of options.unit (E57 is defined in metres), like PTS/PLY.
+                try MeshFormats.e57(mesh, floor: floor, name: project.name, to: url)
             case .pipeReport, .pipeDXF, .pipeIFC, .pipeCSV, .pipePNG, .tourWeb, .inspectionPDF:
                 continue
             case .csv:

@@ -97,6 +97,20 @@ enum MeshFormats {
         out.close()
     }
 
+    /// ASTM E57 point cloud (mesh vertices with colours), Z-up with the floor at 0 like PTS/PLY. Always metres:
+    /// E57 coordinates are defined in metres, so the CAD unit setting does not apply. See E57Writer.
+    static func e57(_ m: MeshData, floor: Float, name: String, to url: URL) throws {
+        let writer = try E57Writer(url: url, fileGUID: E57Writer.newGUID(), scanGUID: E57Writer.newGUID(), name: name)
+        let grey = SIMD3<UInt8>(200, 200, 200)
+        let colored = m.hasColors
+        for i in 0..<m.vertexCount {
+            let p: SIMD3<Float> = MeshData.toCAD(m.positions[i], floor: floor)
+            let c: SIMD3<UInt8> = colored ? m.colors[i] : grey
+            try writer.append(p, c)
+        }
+        try writer.finish()
+    }
+
     // MARK: glTF binary (GLB), Y-up, with vertex colours
 
     static func glb(parts: [(String, MeshData)], to url: URL) throws {
