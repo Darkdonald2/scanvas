@@ -18,6 +18,7 @@ struct MeshScanView: View {
     @AppStorage("lockExposure") private var lockExposure = true
     @AppStorage("captureWarnings") private var captureWarnings = true
     @AppStorage("coverageView") private var coverageView = true
+    @AppStorage("fillHoles") private var fillHoles = true
     /// The eye button: coverage colours on or off for this scan (plan A4).
     @State private var coverageOn = true
     @State private var showLegend = false
@@ -28,6 +29,14 @@ struct MeshScanView: View {
     @State private var errorMessage: String?
     @State private var progress: Double = 0
     @State private var project = ScanProject(name: "", kind: .space)
+    // Finish check (plan A5). Main queue only.
+    @State private var checking = false
+    @State private var checkShares: CoverageShares?
+    @State private var checkRun = 0
+    @State private var showFinishCheck = false
+    @State private var finishAfterSheet = false
+    @State private var checksShown = 0
+    @State private var keptScanning = 0
     var onSaved: (ScanProject) -> Void
 
     var body: some View {
@@ -81,11 +90,11 @@ struct MeshScanView: View {
                     Text("Walk slowly and sweep walls, floor and ceiling. LiDAR reaches about 5 m, so keep moving through large spaces.")
                         .font(.footnote).multilineTextAlignment(.center)
                         .padding(10).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
-                    Button { finish() } label: {
-                        Label("Finish scan", systemImage: "stop.circle.fill").frame(maxWidth: 280)
+                    Button { finishTapped() } label: {
+                        Label(checking ? "Checking coverage…" : "Finish scan", systemImage: "stop.circle.fill").frame(maxWidth: 280)
                     }
                     .buttonStyle(.borderedProminent).controlSize(.large)
-                    .disabled(scanner.triangleCount == 0)
+                    .disabled(scanner.triangleCount == 0 || checking)
                 }
             }
             .padding()
@@ -137,6 +146,11 @@ struct MeshScanView: View {
         .onChange(of: scanner.captureWarning) { _, warning in
             if warning == .tooFast { UINotificationFeedbackGenerator().notificationOccurred(.warning) }
         }
+        .sheet(isPresented: $showFinishCheck, onDismiss: { finishCheckDismissed() }) {
+            FinishCheckSheet(shares: checkShares,
+                             onKeepScanning: { finishAfterSheet = false; showFinishCheck = false },
+                             onFinish: { finishAfterSheet = true; showFinishCheck = false })
+        }
         .alert("Could not save", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(errorMessage ?? "") }
@@ -167,6 +181,89 @@ struct MeshScanView: View {
         return String(format: "%d:%02d", s / 60, s % 60)
     }
 
+    // MARK: Finish check (plan A5)
+    //
+    // Today's Finish (`finish()`) collects the mesh on the main queue while the AR session is still running, then
+    // calls `scanner.stop()` (pauses the session) and processes in the background. The check runs before any of
+    // that: it copies the current mesh anchors (main queue, cheap), sums the coverage by face area on a background
+    // queue, and only then either finishes as before or shows the sheet. The session keeps running throughout, so
+    // "Keep scanning" just closes the sheet. If the sum takes longer than `FinishCheckLimits.waitSeconds` the sheet
+    // opens without numbers and Finish works at once.
+
+    private func finishTapped() {
+        guard !checking, !saving else { return }
+        if let raw = scanner.raw, raw.frameCount == 0 {
+            errorMessage = "No raw photos have been recorded yet. Keep scanning until the green Recording label shows, then tap Finish again."
+            return
+        }
+        // Skipped (Finish as before) when the coverage view is off in Settings, no photos are taken, or the
+        // coverage model is still empty.
+        let photos = scanner.raw != nil || scanner.photoDirectory != nil
+        guard coverageView && photos && scanner.coverage.cellCount > 0 else {
+            finish()
+            return
+        }
+        checking = true
+        checkShares = nil
+        checkRun += 1
+        let run = checkRun
+        let anchors = scanner.currentMeshAnchors()
+        let coverage = scanner.coverage
+        Task.detached(priority: .userInitiated) {
+            var shares = CoverageShares()
+            for anchor in anchors {
+                let piece = MeshScanner.meshData(from: anchor)
+                FinishCheck.add(vertices: piece.positions, faces: piece.indices, coverage: coverage, to: &shares)
+            }
+            let result = shares
+            await MainActor.run { checkDone(run, result) }
+        }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: UInt64(FinishCheckLimits.waitSeconds * 1_000_000_000))
+            // Still summing: open the sheet now, without numbers, so Finish never waits on the check.
+            guard checking, run == checkRun, !showFinishCheck, scanner.isScanning else { return }
+            presentFinishCheck()
+        }
+    }
+
+    private func presentFinishCheck() {
+        checksShown += 1
+        showFinishCheck = true
+    }
+
+    private func checkDone(_ run: Int, _ shares: CoverageShares) {
+        // Ignore a result the user has already moved past (Keep scanning, Finish, Cancel).
+        guard run == checkRun, checking, scanner.isScanning else { return }
+        checking = false
+        checkShares = shares
+        if showFinishCheck { return }          // the sheet is open: it now shows the numbers
+        if shares.isGood {
+            finishAfterCheck()
+        } else {
+            presentFinishCheck()
+        }
+    }
+
+    private func finishCheckDismissed() {
+        if finishAfterSheet {
+            finishAfterSheet = false
+            finishAfterCheck()
+        } else {
+            // "Keep scanning" or swiped away: the scan never stopped, so there is nothing to restart.
+            keptScanning += 1
+            checking = false
+            checkRun += 1
+        }
+    }
+
+    private func finishAfterCheck() {
+        scanner.finishCheckNote = FinishCheck.note(shares: checkShares, stillChecking: checking,
+                                                   sheets: checksShown, keptScanning: keptScanning)
+        checking = false
+        checkRun += 1
+        finish()
+    }
+
     private func finish() {
         saving = true
         status = "Collecting mesh…"
@@ -185,6 +282,7 @@ struct MeshScanView: View {
         let project = self.project
         let colour = captureColour
         let smooth = smoothMesh
+        let fill = fillHoles
         let scanner = self.scanner
         Task.detached(priority: .userInitiated) {
             let folder = ProjectStore.folder(for: project.id)
@@ -197,7 +295,8 @@ struct MeshScanView: View {
             }
             do {
                 let (mesh, thumbScene) = try SpaceProcessing.process(collected, scanner: scanner, folder: folder,
-                                                                     smooth: smooth, colour: colour, report: report)
+                                                                     smooth: smooth, colour: colour, fillHoles: fill,
+                                                                     report: report)
                 if let thumb = SceneExport.thumbnail(of: thumbScene) {
                     try? thumb.write(to: folder.appendingPathComponent(ProjectFile.thumbnail))
                 }

@@ -62,6 +62,18 @@ jobs:
         run: |
           swiftc -O App/Sources/Capture/LowLight.swift Tests/LowLight/main.swift -o lowlight-test
           ./lowlight-test
+      # The finish check's area-weighted coverage sums (plan A5) use the coverage model; Foundation + simd only
+      # (see Tests/FinishCheck/main.swift).
+      - name: Test the finish check
+        run: |
+          swiftc -O -wmo App/Sources/Process/Coverage.swift App/Sources/Process/FinishCheck.swift Tests/FinishCheck/main.swift -o finish-check-test
+          ./finish-check-test
+      # Small-hole fill (plan A5) is plain Foundation + simd: holes filled, borders and junctions left, winding kept
+      # (see Tests/HoleFill/main.swift).
+      - name: Test the small-hole fill
+        run: |
+          swiftc -O -wmo App/Sources/Process/HoleFill.swift Tests/HoleFill/main.swift -o hole-fill-test
+          ./hole-fill-test
       - name: Build
         run: bash make-ipa.command
       # The tour web export (plan B3) reads its page from the app bundle: check it was copied in with its marker.

@@ -7,6 +7,7 @@ struct SettingsView: View {
     @AppStorage("wallThickness") private var wallThickness = 0.12
     @AppStorage("captureColour") private var captureColour = true
     @AppStorage("smoothMesh") private var smoothMesh = true
+    @AppStorage("fillHoles") private var fillHoles = true
     @AppStorage("lockExposure") private var lockExposure = true
     @AppStorage("captureWarnings") private var captureWarnings = true
     @AppStorage("coverageView") private var coverageView = true
@@ -39,11 +40,12 @@ struct SettingsView: View {
                 Section {
                     Toggle("Photo textures", isOn: $captureColour)
                     Toggle("Smooth mesh", isOn: $smoothMesh)
+                    Toggle("Fill small holes", isOn: $fillHoles)
                     Toggle("Lock exposure while scanning", isOn: $lockExposure)
                     Toggle("Capture warnings", isOn: $captureWarnings)
                     Toggle("Coverage view", isOn: $coverageView)
                 } header: { Text("Space scans") } footer: {
-                    Text("Photo textures: takes photos while you scan and wraps the mesh in them afterwards. Smooth mesh: removes LiDAR bumps and noise. Lock exposure: keeps brightness and colour the same in every photo so walls don't look patchy; turn it off if you walk between very bright and very dark areas. Capture warnings: tells you to move more slowly, closer or further away, or that it's too dark (with a torch switch), and skips photos taken while moving too fast. Coverage view: tints the mesh green where it is well photographed and amber where weakly, and leaves what is not photographed yet clear (the eye button hides it during a scan). Turn photo textures off for very long scans to save memory.")
+                    Text("Photo textures: takes photos while you scan and wraps the mesh in them afterwards. Smooth mesh: removes LiDAR bumps and noise. Fill small holes: closes small flat gaps in the mesh (up to 25 cm across); they take the colour around them. Lock exposure: keeps brightness and colour the same in every photo so walls don't look patchy; turn it off if you walk between very bright and very dark areas. Capture warnings: tells you to move more slowly, closer or further away, or that it's too dark (with a torch switch), and skips photos taken while moving too fast. Coverage view: tints the mesh green where it is well photographed and amber where weakly, and leaves what is not photographed yet clear (the eye button hides it during a scan); with it on, Finish first shows how much is well photographed when a lot is not. Turn photo textures off for very long scans to save memory.")
                 }
                 Section {
                     Toggle("Links follow the walked path", isOn: $tourPathLinks)

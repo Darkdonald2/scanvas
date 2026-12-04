@@ -195,6 +195,9 @@ final class MeshScanner: NSObject, ObservableObject, ARSessionDelegate {
     private(set) var coverageOverlay: CoverageOverlay?
     /// The overlay's line for processing.txt, kept when the scan stops (nil if there was no overlay).
     private(set) var coverageOverlaySummary: String?
+    /// What the finish check (plan A5) found, added to the "coverage:" line of processing.txt. Set on the main
+    /// queue before `stop()`; nil when the check did not run.
+    var finishCheckNote: String?
     // Start hold (plan A2). All of this is read and written on the ARSession delegate queue, which is the main
     // queue here (no `delegateQueue` is set); SpaceProcessing reads `startHoldSummary` after `stop()`.
     /// Mesh vertices, counted in the half-second stats pass.
@@ -351,7 +354,9 @@ final class MeshScanner: NSObject, ObservableObject, ARSessionDelegate {
     /// One line for processing.txt: how many photos fed the coverage model and how big it got.
     var coverageSummary: String {
         let source = raw != nil ? "raw frames" : "keyframe photos"
-        return "coverage: \(coverageFeeds) \(source) added, \(coverage.cellCount) cells"
+        var s = "coverage: \(coverageFeeds) \(source) added, \(coverage.cellCount) cells"
+        if let note = finishCheckNote { s += "; " + note }
+        return s
     }
 
     // MARK: Start hold (plan A2)
@@ -997,14 +1002,19 @@ final class MeshScanner: NSObject, ObservableObject, ARSessionDelegate {
 
     // MARK: Building the result
 
-    /// Collects every mesh anchor into one world-space mesh.
-    func collectMesh() -> MeshData {
-        // Latest copy of every anchor: from the live session when it has them, else the ones we kept.
+    /// Latest copy of every mesh anchor: from the live session when it has them, else the ones we kept. Main queue.
+    /// The anchors are immutable snapshots, so their geometry can then be read on any queue (the finish check does).
+    func currentMeshAnchors() -> [ARMeshAnchor] {
         anchorLock.lock()
         var byID = meshAnchors
         anchorLock.unlock()
         for case let a as ARMeshAnchor in arView.session.currentFrame?.anchors ?? [] { byID[a.identifier] = a }
-        let anchors = Array(byID.values)
+        return Array(byID.values)
+    }
+
+    /// Collects every mesh anchor into one world-space mesh.
+    func collectMesh() -> MeshData {
+        let anchors = currentMeshAnchors()
         var mesh = MeshData()
         for a in anchors { mesh.append(Self.meshData(from: a)) }
         return mesh
