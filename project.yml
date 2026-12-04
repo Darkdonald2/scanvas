@@ -42,9 +42,11 @@ targets:
         NSLocalNetworkUsageDescription: Scanvas finds Scanvas Studio on your computer and sends raw scans to it over Wi-Fi.
         NSBonjourServices:
           - _scanvas._tcp
+        # Plan H1: plain HTTP only to the local network (IP addresses, .local and unqualified names), which is all
+        # the app uses (Scanvas Studio on the user's own computer). A typed name that is neither is resolved to an
+        # IP address first (App/Sources/Util/LocalAddress.swift).
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
-          NSAllowsArbitraryLoads: true
         # Plan E2: Space processing continues in a background processing task when iOS allows it. The identifier
         # follows the bundle identifier (overridden for TestFlight); the app derives the same one at run time.
         UIBackgroundModes:
