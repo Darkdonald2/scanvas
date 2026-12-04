@@ -165,6 +165,9 @@ final class MeshScanner: NSObject, ObservableObject, ARSessionDelegate {
     private var lastDepthCheck: TimeInterval = 0
     /// Keyframe photos not saved because "Move more slowly" was showing (they would be blurred).
     private(set) var photosSkippedTooFast = 0
+    /// How well the saved photos cover the surface (plan A3), fed on the delegate (main) queue for every keyframe
+    /// whose photo is saved. Nothing is drawn from it yet; the coverage view (A4) and finish check (A5) read it.
+    let coverage = Coverage()
     // Start hold (plan A2). All of this is read and written on the ARSession delegate queue, which is the main
     // queue here (no `delegateQueue` is set); SpaceProcessing reads `startHoldSummary` after `stop()`.
     /// Mesh vertices, counted in the half-second stats pass.
@@ -242,6 +245,7 @@ final class MeshScanner: NSObject, ObservableObject, ARSessionDelegate {
         captureWarning = nil
         lastDepthCheck = 0
         photosSkippedTooFast = 0
+        coverage.reset()
         resetStartHold()
         startTime = Date()
         isScanning = true
@@ -642,6 +646,7 @@ final class MeshScanner: NSObject, ObservableObject, ARSessionDelegate {
                     pendingPhotos.signal()
                 }
             }
+            if kf.photo >= 0 { addCoverage(kf, t) }
             lock.lock()
             keyframes.append(kf)
             if keyframes.count > maxKeyframes {
@@ -651,6 +656,15 @@ final class MeshScanner: NSObject, ObservableObject, ARSessionDelegate {
             }
             lock.unlock()
         }
+    }
+
+    /// Plan A3: a sparse sample of this keyframe's down-sampled depth (about 3 000 points, unprojected the way the
+    /// camera refiner does) goes into the coverage model. Runs on the delegate (main) queue.
+    private func addCoverage(_ kf: Keyframe, _ t: simd_float4x4) {
+        let s = Coverage.depthSamples(depth: kf.depth, width: Keyframe.width, height: Keyframe.height,
+                                      fx: kf.fx, fy: kf.fy, cx: kf.cx, cy: kf.cy, cameraToWorld: t)
+        let sharp = kf.sharpness >= sharpnessMean * CoverageLimits.sharpFraction
+        coverage.add(points: s.points, normals: s.normals, camera: kf.cameraPosition, sharp: sharp)
     }
 
     /// The anchors around what the camera looks at: enough to correct drift later. (Keeping every anchor for
