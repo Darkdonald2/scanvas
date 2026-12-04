@@ -203,7 +203,7 @@ let gq = RoomQuantities.compute(gapPlan)
 check(gq.floorArea == nil && gq.floorSource == .unavailable, "floor area unavailable")
 check(gq.volume == nil, "volume unavailable")
 check(gq.floorNote != nil, "with a reason")
-check(near(gq.wallGrossArea, (16 - 2) * 2.6, 1e-2), "wall area still given (got \(show(gq.wallGrossArea)))")
+check(near(gq.wallGrossArea, (16 - 4) * 2.6, 1e-2), "wall area still given (last wall, 4 m, left out) (got \(show(gq.wallGrossArea)))")
 
 print("A 4 m x 2.5 m wall with a door (0.9 x 2.1 m, linked) and a window (1.2 x 1.0 m, on the wall line):")
 let w = wall(SIMD2(0, 0), SIMD2(4, 0))
