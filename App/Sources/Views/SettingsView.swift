@@ -15,6 +15,7 @@ struct SettingsView: View {
     @AppStorage("fullResPhotos") private var fullResPhotos = true
     @AppStorage("rawCapture") private var rawCapture = false
     @AppStorage("raw4K") private var raw4K = false
+    @AppStorage(Tour.pathLinksKey) private var tourPathLinks = true
 
     var body: some View {
         NavigationStack {
@@ -41,6 +42,11 @@ struct SettingsView: View {
                     Toggle("Capture warnings", isOn: $captureWarnings)
                 } header: { Text("Space scans") } footer: {
                     Text("Photo textures: takes photos while you scan and wraps the mesh in them afterwards. Smooth mesh: removes LiDAR bumps and noise. Lock exposure: keeps brightness and colour the same in every photo so walls don't look patchy; turn it off if you walk between very bright and very dark areas. Capture warnings: tells you to move more slowly, closer or further away, and skips photos taken while moving too fast. Turn photo textures off for very long scans to save memory.")
+                }
+                Section {
+                    Toggle("Links follow the walked path", isOn: $tourPathLinks)
+                } header: { Text("Tours") } footer: {
+                    Text("The arrows in a tour lead only to stops you walked between, or to close stops along the way you walked, so they don't point through walls. Turn it off to link every stop within 5 m, as before. Tours taken before this version always link by distance.")
                 }
                 Section {
                     Toggle("Raw capture for computer", isOn: $rawCapture)
