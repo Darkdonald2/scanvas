@@ -263,6 +263,39 @@ do {
     check(close(TourGraph.wrap(3 * Float.pi), Float.pi) && abs(TourGraph.wrap(-7)) <= Float.pi, "angles wrap into -pi...pi")
 }
 
+// MARK: Floors (B4)
+
+print("Floors")
+do {
+    check(TourGraph.floors(heights: []).isEmpty, "no stops: no floors")
+    check(TourGraph.floors(heights: [1.4]) == [0], "one stop: floor 0")
+    // One storey: heights wander (phone held higher or lower, a step or two) but never jump 1.8 m.
+    let one: [Float] = [1.40, 1.55, 1.20, 1.62, 2.9, 1.45]
+    check(TourGraph.floors(heights: one) == [0, 0, 0, 0, 0, 0], "a single storey (gaps under 1.8 m) is all floor 0")
+    check(TourGraph.floorCount(TourGraph.floors(heights: one)) == 1, "single storey: one floor")
+    // Two storeys about 3 m apart, given out of order; floor 0 is the lowest.
+    let two: [Float] = [4.5, 1.4, 1.5, 4.4, 1.3, 4.6]
+    check(TourGraph.floors(heights: two) == [1, 0, 0, 1, 0, 1], "two storeys: lower is 0, upper is 1, in the given order")
+    check(TourGraph.floorCount(TourGraph.floors(heights: two)) == 2, "two storeys: two floors")
+    // A basement below the ground floor, and a top floor.
+    let three: [Float] = [1.4, -1.6, 4.5, 1.5, -1.5]
+    check(TourGraph.floors(heights: three) == [1, 0, 2, 1, 0], "basement 0, ground 1, upper 2")
+    check(TourGraph.floors(heights: [0, 1.8]) == [0, 0], "a gap of exactly 1.8 m does not start a floor")
+    check(TourGraph.floors(heights: [0, 1.81]) == [0, 1], "a gap just over 1.8 m does")
+    // A stop on a landing half way up joins the floors (documented limit).
+    check(TourGraph.floors(heights: [1.4, 3.0, 4.5]) == [0, 0, 0], "a stop on a landing half way keeps one floor")
+    // Floor of a height: nearest stop in height.
+    let f = TourGraph.floors(heights: two)
+    check(TourGraph.floor(ofHeight: 1.6, heights: two, floors: f) == 0, "phone at 1.6 m is on the lower floor")
+    check(TourGraph.floor(ofHeight: 3.2, heights: two, floors: f) == 1, "phone at 3.2 m (up the stairs) is on the upper floor")
+    check(TourGraph.floor(ofHeight: 2.0, heights: [], floors: []) == 0, "no stops: floor 0")
+    // How legs are drawn.
+    check(TourGraph.legLook(fromFloor: 0, toFloor: 0, shown: 0) == .plain, "leg on the shown floor: plain")
+    check(TourGraph.legLook(fromFloor: 1, toFloor: 1, shown: 0) == .otherFloor, "leg on another floor: not on this map")
+    check(TourGraph.legLook(fromFloor: 0, toFloor: 1, shown: 0) == .stairs(markAtEnd: true), "stairs up from here: mark at its far end")
+    check(TourGraph.legLook(fromFloor: 0, toFloor: 1, shown: 1) == .stairs(markAtEnd: false), "the same stairs from upstairs: mark at its start")
+}
+
 if failures > 0 {
     print("\(failures) check(s) failed")
     exit(1)

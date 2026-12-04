@@ -234,4 +234,62 @@ enum TourGraph {
         while a < -Float.pi { a += full }
         return a
     }
+
+    // MARK: Floors (plan B4)
+    //
+    // A stop's height is the phone's height while its 360 was taken (ARKit y). Sorted by height, a gap of more than
+    // `floorGap` between two consecutive stops starts a new floor; floor 0 is the lowest. Floors are always worked out
+    // from the stops (never stored), so they stay right after a stop is deleted or retaken. A stop half way up a
+    // staircase can join two floors into one (each gap is then under 1.8 m); that only shows both floors at once.
+
+    static let floorGap: Float = 1.8
+
+    /// The floor of every stop (same order as `heights`). Equal heights always share a floor.
+    static func floors(heights: [Float]) -> [Int] {
+        var out = [Int](repeating: 0, count: heights.count)
+        guard heights.count > 1 else { return out }
+        let order: [Int] = heights.indices.sorted { a, b in heights[a] != heights[b] ? heights[a] < heights[b] : a < b }
+        var floor = 0
+        for k in 1..<order.count {
+            let gap: Float = heights[order[k]] - heights[order[k - 1]]
+            if gap > floorGap { floor += 1 }
+            out[order[k]] = floor
+        }
+        return out
+    }
+
+    /// How many floors `floors` (from `floors(heights:)`) holds; 1 for an empty tour.
+    static func floorCount(_ floors: [Int]) -> Int {
+        (floors.max() ?? 0) + 1
+    }
+
+    /// The floor of the stop nearest in height to `height` (for the phone while capturing, and for the two ends of
+    /// a walked leg, which are the positions of its two stops). 0 with no stops.
+    static func floor(ofHeight height: Float, heights: [Float], floors: [Int]) -> Int {
+        var best = -1
+        var bestGap = Float.greatestFiniteMagnitude
+        for k in heights.indices where k < floors.count {
+            let gap = abs(heights[k] - height)
+            if gap < bestGap { bestGap = gap; best = k }
+        }
+        return best >= 0 ? floors[best] : 0
+    }
+
+    /// How a walked leg is drawn on a map showing floor `shown`.
+    enum LegLook: Equatable {
+        /// Both ends on another floor.
+        case otherFloor
+        /// Both ends on this floor.
+        case plain
+        /// One end on this floor and the other elsewhere (stairs): drawn, with a stairs mark at the end on the
+        /// other floor (`markAtEnd` true: the last point; false: the first).
+        case stairs(markAtEnd: Bool)
+    }
+
+    static func legLook(fromFloor: Int, toFloor: Int, shown: Int) -> LegLook {
+        if fromFloor == shown && toFloor == shown { return .plain }
+        if fromFloor == shown { return .stairs(markAtEnd: true) }
+        if toFloor == shown { return .stairs(markAtEnd: false) }
+        return .otherFloor
+    }
 }

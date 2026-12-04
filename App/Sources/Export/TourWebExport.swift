@@ -33,6 +33,8 @@ enum TourWebExport {
         var rotation: Float
         /// Indices into `stops` of this file (not stop ids).
         var links: [Int]
+        /// Plan B4: 0 is the lowest floor (`TourGraph.floors`, over the stops in this file).
+        var floor: Int
     }
 
     private struct WebTour: Encodable {
@@ -41,6 +43,8 @@ enum TourWebExport {
         var stops: [WebStop]
         /// Walked paths seen from above, [[x, z]] per leg.
         var paths: [[[Float]]]
+        /// The floors of each path's two ends, [from, to] (same order as `paths`).
+        var pathFloors: [[Int]]
     }
 
     static func export(name: String, folder: URL, outDir: URL, safeName: String,
@@ -80,15 +84,20 @@ enum TourWebExport {
 
         var newIndex: [Int: Int] = [:]
         for (k, i) in kept.enumerated() { newIndex[i] = k }
+        // Floors of the stops in the page (the same rule and setting as the app's map).
+        let heights: [Float] = kept.map { tour.stops[$0].point.y }
+        let floors: [Int] = Tour.floorsOn ? TourGraph.floors(heights: heights) : [Int](repeating: 0, count: kept.count)
         var stops: [WebStop] = []
-        for i in kept {
+        for (k, i) in kept.enumerated() {
             let stop = tour.stops[i]
             let links: [Int] = tour.links(of: i).compactMap { newIndex[$0] }
             stops.append(WebStop(id: stop.id, image: files[i] ?? "", position: stop.position,
-                                 rotation: stop.rotation, links: links))
+                                 rotation: stop.rotation, links: links, floor: floors[k]))
         }
         let paths: [[[Float]]] = tour.mapPaths().map { line in line.map { [$0.x, $0.y] } }
-        let web = WebTour(name: name, eyeHeight: eyeHeight, stops: stops, paths: paths)
+        let ends: [SIMD2<Int>] = Tour.pathFloors(legs: tour.legs ?? [], heights: heights, floors: floors)
+        let pathFloors: [[Int]] = ends.map { [$0.x, $0.y] }
+        let web = WebTour(name: name, eyeHeight: eyeHeight, stops: stops, paths: paths, pathFloors: pathFloors)
 
         // JSONEncoder writes "/" as "\/", so a name containing "</script>" cannot end the page's script early.
         let data = try JSONEncoder().encode(web)

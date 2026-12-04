@@ -18,6 +18,7 @@ struct SettingsView: View {
     @AppStorage("rawCapture") private var rawCapture = false
     @AppStorage("raw4K") private var raw4K = false
     @AppStorage(Tour.pathLinksKey) private var tourPathLinks = true
+    @AppStorage(Tour.floorsKey) private var tourFloors = true
 
     var body: some View {
         NavigationStack {
@@ -49,8 +50,9 @@ struct SettingsView: View {
                 }
                 Section {
                     Toggle("Links follow the walked path", isOn: $tourPathLinks)
+                    Toggle("One floor at a time", isOn: $tourFloors)
                 } header: { Text("Tours") } footer: {
-                    Text("The arrows in a tour lead only to stops you walked between, or to close stops along the way you walked, so they don't point through walls. Turn it off to link every stop within 5 m, as before. Tours taken before this version always link by distance.")
+                    Text("The arrows in a tour lead only to stops you walked between, or to close stops along the way you walked, so they don't point through walls. Turn it off to link every stop within 5 m, as before. Tours taken before this version always link by distance. One floor at a time: stops more than 1.8 m apart in height are on different floors; the map shows one floor with a switch, and arrows up or down the stairs say Up or Down.")
                 }
                 Section {
                     Toggle("Raw capture for computer", isOn: $rawCapture)
