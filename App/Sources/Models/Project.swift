@@ -38,6 +38,14 @@ struct ScanProject: Codable, Identifiable, Hashable {
     var kind: ScanKind
     var created = Date()
     var summary = ""
+    /// Plan E1. Optional so project.json files written before them still decode (synthesised Codable reads a
+    /// missing optional as nil and leaves the key out when it is nil). A folder is just this string: one level,
+    /// and it disappears from the home screen when no project uses it.
+    var folder: String?
+    /// The user's own notes, several lines.
+    var notes: String?
+    /// Where the scan was taken, typed by the user (no location permission or GPS).
+    var place: String?
 }
 
 /// The files a project folder can hold. Not every project has every file.

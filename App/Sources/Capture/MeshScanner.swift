@@ -53,12 +53,15 @@ enum CaptureStartLimits {
 /// One capture warning, shown as a single banner on the Space scan screen.
 enum CaptureWarning: Equatable {
     case tooFast, tooFar, tooClose
+    /// Plan E3: the light estimate is low (`LowLightGate`). Lowest priority.
+    case tooDark
 
     var message: String {
         switch self {
         case .tooFast: return "Move more slowly"
         case .tooFar: return "Move closer"
         case .tooClose: return "Too close"
+        case .tooDark: return "Too dark for good photos"
         }
     }
 
@@ -67,6 +70,7 @@ enum CaptureWarning: Equatable {
         case .tooFast: return "tortoise.fill"
         case .tooFar: return "figure.walk"
         case .tooClose: return "hand.raised.fill"
+        case .tooDark: return "moon.fill"
         }
     }
 }
@@ -170,6 +174,14 @@ final class MeshScanner: NSObject, ObservableObject, ARSessionDelegate {
     private var movingTooFast = false
     private var distanceWarning: CaptureWarning?
     private var lastDepthCheck: TimeInterval = 0
+    /// Plan E3: low light (read twice a second, with the other capture warnings) and the torch.
+    private var lowLight = LowLightGate()
+    @Published private(set) var torchOn = false
+    /// Torch switched while exposure was locked: exposure is unlocked so the camera can adjust to the new light,
+    /// and locked again `torchRelockDelay` seconds later (frame time, set on the first frame after the switch).
+    private var torchRelockPending = false
+    private var torchRelockAt: TimeInterval?
+    static let torchRelockDelay: TimeInterval = 1.5
     /// Keyframe photos not saved because "Move more slowly" was showing (they would be blurred).
     private(set) var photosSkippedTooFast = 0
     /// How well the saved photos cover the surface (plan A3), fed on the delegate (main) queue for every keyframe
@@ -259,6 +271,9 @@ final class MeshScanner: NSObject, ObservableObject, ARSessionDelegate {
         warningNow = nil
         captureWarning = nil
         lastDepthCheck = 0
+        lowLight.reset()
+        torchRelockPending = false
+        torchRelockAt = nil
         photosSkippedTooFast = 0
         coverage.reset()
         coverageFeeds = 0
@@ -274,8 +289,33 @@ final class MeshScanner: NSObject, ObservableObject, ARSessionDelegate {
             overlay.removeAll()
             coverageOverlay = nil
         }
+        setTorch(false)
         setExposureLock(false)
         arView.session.pause()
+    }
+
+    /// Plan E3. Main thread. If exposure is already locked, it is unlocked so the camera can measure the new
+    /// light, and locked again after `torchRelockDelay` (see `torchRelockReady`).
+    func setTorch(_ on: Bool) {
+        guard on != torchOn, Torch.set(on) else { return }
+        torchOn = on
+        guard isScanning, exposureLocked else { return }
+        setExposureLock(false)
+        torchRelockPending = true
+        torchRelockAt = nil
+    }
+
+    /// False while waiting to lock exposure again after the torch was switched. Delegate (main) queue.
+    private func torchRelockReady(_ now: TimeInterval) -> Bool {
+        guard torchRelockPending else { return true }
+        guard let at = torchRelockAt else {
+            torchRelockAt = now + Self.torchRelockDelay
+            return false
+        }
+        guard now >= at else { return false }
+        torchRelockPending = false
+        torchRelockAt = nil
+        return true
     }
 
     private func setExposureLock(_ on: Bool) {
@@ -494,7 +534,10 @@ final class MeshScanner: NSObject, ObservableObject, ARSessionDelegate {
             lastDepthCheck = now
             updateDistance(frame)
         }
-        let warning: CaptureWarning? = movingTooFast ? .tooFast : distanceWarning
+        let intensity: Double? = frame.lightEstimate.map { Double($0.ambientIntensity) }
+        _ = lowLight.update(intensity, at: now)
+        let dark: CaptureWarning? = lowLight.dark ? .tooDark : nil
+        let warning: CaptureWarning? = movingTooFast ? .tooFast : (distanceWarning ?? dark)
         if warning != warningNow {
             warningNow = warning
             DispatchQueue.main.async { self.captureWarning = warning }
@@ -600,7 +643,7 @@ final class MeshScanner: NSObject, ObservableObject, ARSessionDelegate {
         // Plan A2: tracking held, mesh started, exposure settled (or its 2 s cap reached).
         let startReady = isScanning && startConditionsMet(now, steady: steady)
         // Lock exposure only once the camera has stopped adjusting (or the cap passed), never mid-measurement.
-        if lockExposure && !exposureLocked && isScanning && exposureDone { setExposureLock(true) }
+        if lockExposure && !exposureLocked && isScanning && exposureDone && torchRelockReady(now) { setExposureLock(true) }
         let sinceExposure: TimeInterval = exposureReadyAt.map { now - $0 } ?? 0
         // Raw photos start half a second after the exposure lock, so every one has the same brightness,
         // and also wait for the mesh and exposure conditions above (never earlier than before A2).

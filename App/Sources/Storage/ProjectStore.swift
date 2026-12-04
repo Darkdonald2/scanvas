@@ -51,6 +51,12 @@ final class ProjectStore: ObservableObject {
     }
 
     func save(_ project: ScanProject) {
+        writeInfo(project)
+        reload()
+    }
+
+    /// Writes project.json without reloading the list.
+    private func writeInfo(_ project: ScanProject) {
         do {
             let dir = try makeFolder(for: project)
             let data = try JSONEncoder().encode(project)
@@ -58,6 +64,43 @@ final class ProjectStore: ObservableObject {
         } catch {
             print("Save failed: \(error)")
         }
+    }
+
+    // MARK: Folders, notes, place (plan E1)
+
+    /// The saved project with this id, as it is now (detail pages may hold an older copy).
+    func project(_ id: UUID) -> ScanProject? { projects.first { $0.id == id } }
+
+    /// Every folder in use, in Finder order.
+    var folders: [String] { ProjectLibrary.folders(in: projects) }
+
+    /// Saves notes, place and folder onto the current saved copy of the project, so nothing else on it (name,
+    /// summary) is overwritten with an older value. Empty text is stored as nil. Main thread.
+    func updateInfo(_ id: UUID, notes: String?, place: String?, folder: String?) {
+        guard let old = project(id) else { return }
+        var p = old
+        p.notes = ProjectLibrary.clean(notes)
+        p.place = ProjectLibrary.clean(place)
+        p.folder = ProjectLibrary.folderName(folder, existing: folders)
+        guard p != old else { return }
+        save(p)
+    }
+
+    /// Puts a project in a folder (nil or empty: in no folder). Main thread.
+    func setFolder(_ folder: String?, for id: UUID) {
+        guard let old = project(id) else { return }
+        var p = old
+        p.folder = ProjectLibrary.folderName(folder, existing: folders)
+        guard p != old else { return }
+        save(p)
+    }
+
+    /// Renames a folder by rewriting it on every project in it (or merges it into a folder of that name).
+    /// Main thread.
+    func renameFolder(_ old: String, to new: String) {
+        let changed = ProjectLibrary.renamingFolder(old, to: new, in: projects)
+        guard !changed.isEmpty else { return }
+        for p in changed { writeInfo(p) }
         reload()
     }
 

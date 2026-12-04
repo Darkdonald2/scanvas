@@ -391,6 +391,7 @@ struct PanoramaDetailView: View {
     @State private var progress = 0.0
     @State private var step = ""
     @State private var showReport = false
+    @State private var showInfo = false
     @State private var note: String?
     @StateObject private var scene = PanoSceneController()
 
@@ -435,11 +436,13 @@ struct PanoramaDetailView: View {
                     Button { Task { await rebuild(refine: true) } } label: { Label("Stitch again", systemImage: "arrow.triangle.2.circlepath") }
                     Button { Task { await rebuild(refine: false) } } label: { Label("Stitch without fine-tuning", systemImage: "scope") }
                     Button { showReport = true } label: { Label("Processing details", systemImage: "info.circle") }
+                    ProjectInfoMenuItem { showInfo = true }
                 } label: { Image(systemName: "ellipsis.circle") }
                 .disabled(building)
             }
         }
         .task { load() }
+        .sheet(isPresented: $showInfo) { ProjectInfoSheet(projectID: project.id).environmentObject(store) }
         .onChange(of: useMotion) { _, on in scene.setMotion(on) }
         .onDisappear { scene.stop() }
         .sheet(isPresented: $showReport) {
