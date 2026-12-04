@@ -29,6 +29,8 @@ enum MeasureEvent {
     case height(floor: SIMD3<Float>, ceiling: SIMD3<Float>)
     /// Height mode: `ceiling` / `floor` is true when nothing was found in that direction.
     case heightMissing(ceiling: Bool, floor: Bool)
+    /// Height mode in a Room scan: floor (Y = 0) to the room plan's ceiling height, straight through the tapped point.
+    case heightFromPlan(floor: SIMD3<Float>, ceiling: SIMD3<Float>)
 }
 
 /// 3D viewer. Outside: orbit around a dollhouse view (walls nearest you are see-through).
@@ -52,6 +54,9 @@ struct SceneViewer: UIViewRepresentable {
     var focus: MeasureFocus? = nil
     /// Called on the main thread with the points of each measurement (both modes).
     var onEvent: ((MeasureEvent) -> Void)? = nil
+    /// Room scans: the room plan's ceiling height. Room models have no ceiling surface, so height mode reports
+    /// floor (model Y = 0, the plan's floor) to this height at the tapped point instead of casting rays.
+    var planCeiling: Float? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -264,6 +269,18 @@ struct SceneViewer: UIViewRepresentable {
         private func measureHeight(at p: SIMD3<Float>, normal: SIMD3<Float>, in scene: SCNScene) {
             reset()
             scene.rootNode.addChildNode(markers)
+            if let h = parent.planCeiling, h > 0 {
+                // Room scan: the plan's floor is at Y = 0 and its ceiling height applies everywhere in the room.
+                let floorPoint = SIMD3<Float>(p.x, 0, p.z)
+                let ceilingPoint = SIMD3<Float>(p.x, h, p.z)
+                let size = markerSize()
+                markers.addChildNode(dot(at: floorPoint, radius: size, colour: .systemYellow))
+                markers.addChildNode(dot(at: ceilingPoint, radius: size, colour: .systemYellow))
+                markers.addChildNode(line(floorPoint, ceilingPoint, colour: .systemYellow))
+                parent.onMeasure(nil)
+                parent.onEvent?(.heightFromPlan(floor: floorPoint, ceiling: ceilingPoint))
+                return
+            }
             let (lo, hi) = bounds
             let eps: Float = 0.02
             let upStep = SIMD3<Float>(0, eps, 0)

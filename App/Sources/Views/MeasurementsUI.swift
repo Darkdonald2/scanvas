@@ -12,6 +12,8 @@ final class MeasureSession: ObservableObject {
     @Published private(set) var justSaved = false
     /// Shown instead of a number (height mode when a ray found nothing).
     @Published private(set) var message: String?
+    /// Where `pending` came from when it was not measured on the model ("from the room plan").
+    @Published private(set) var pendingSource: String?
     @Published private(set) var saved: [SavedMeasurement] = []
     @Published private(set) var showAll = false
     @Published private(set) var focusedID: UUID?
@@ -47,6 +49,7 @@ final class MeasureSession: ObservableObject {
     private func clearCurrent() {
         if pending != nil { pending = nil }
         if message != nil { message = nil }
+        if pendingSource != nil { pendingSource = nil }
         if justSaved { justSaved = false }
     }
 
@@ -59,6 +62,9 @@ final class MeasureSession: ObservableObject {
             pending = SavedMeasurement(a: a, b: b, kind: .distance)
         case .height(let floor, let ceiling):
             pending = SavedMeasurement(a: floor, b: ceiling, kind: .height)
+        case .heightFromPlan(let floor, let ceiling):
+            pending = SavedMeasurement(a: floor, b: ceiling, kind: .height)
+            pendingSource = "from the room plan"
         case .heightMissing(let noCeiling, let noFloor):
             var lines: [String] = []
             if noCeiling { lines.append("No ceiling found above this point") }
@@ -72,7 +78,8 @@ final class MeasureSession: ObservableObject {
         if let message { return message }
         if let pending {
             let name = pending.kind == .height ? "Height: " : "Distance: "
-            return name + units.length(pending.length)
+            let source = pendingSource.map { " (" + $0 + ")" } ?? ""
+            return name + units.length(pending.length) + source
         }
         return heightMode ? "Tap a point to measure floor to ceiling" : "Tap two points on the model"
     }
@@ -80,6 +87,7 @@ final class MeasureSession: ObservableObject {
     func savePending() {
         guard var m = pending, !justSaved else { return }
         m.label = defaultName(for: m.kind)
+        if pendingSource != nil { m.label = defaultName(for: m.kind) + " (room plan)" }
         saved.append(m)
         justSaved = true
         persist()
