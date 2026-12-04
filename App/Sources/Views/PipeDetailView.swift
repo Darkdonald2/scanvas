@@ -22,6 +22,7 @@ struct PipeDetailView: View {
     @State private var lift: Float = 0
     @State private var resetToken = 0
     @StateObject private var measure = MeasureSession()
+    @StateObject private var notes = NoteSession()
     @State private var thumbs: [Int: UIImage] = [:]
     @State private var selectedPhoto: PhotoSelection?
     @State private var showExport = false
@@ -53,7 +54,7 @@ struct PipeDetailView: View {
                             SceneViewer(scene: scene, mode: viewMode, floorY: survey.floorY, measuring: measure.measuring,
                                         move: move, lift: lift, resetToken: resetToken, onMeasure: { _ in },
                                         heightMode: measure.heightMode, overlays: measure.overlays(units),
-                                        focus: measure.focus, onEvent: { measure.handle($0) })
+                                        focus: measure.focus, onEvent: { measure.handle($0) }, notes: notes.layer())
                             modelOverlay
                         }
                     case .plan:
@@ -94,6 +95,16 @@ struct PipeDetailView: View {
         .sheet(isPresented: $measure.showList) {
             MeasurementsSheet(session: measure, units: units).presentationDetents([.medium, .large])
         }
+        .sheet(isPresented: $notes.showList) {
+            NotesListSheet(session: notes, project: current, units: units).presentationDetents([.medium, .large])
+        }
+        .sheet(item: $notes.editing) { draft in
+            NoteEditorSheet(session: notes, draft: draft)
+        }
+        .alert("Notes", isPresented: Binding(get: { notes.errorMessage != nil }, set: { if !$0 { notes.errorMessage = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(notes.errorMessage ?? "") }
+        .onChange(of: measure.measuring) { _, on in if on { notes.setAdding(false) } }
         .sheet(isPresented: $showExport) {
             ExportView(project: current, sectionHeight: 1.2).environmentObject(store)
         }
@@ -152,8 +163,12 @@ struct PipeDetailView: View {
             if measure.measuring {
                 MeasureStatusBar(session: measure, units: units)
             }
+            if notes.adding {
+                NoteAddBar(session: notes)
+            }
             HStack {
                 Spacer()
+                NoteButtons(session: notes, measure: measure)
                 MeasureButtons(session: measure)
             }
         }
@@ -406,6 +421,7 @@ struct PipeDetailView: View {
         }.value
         if let s = result.0 { survey = s }
         measure.load(from: f.appendingPathComponent(ProjectFile.measurements))
+        notes.load(folder: f)
         scene = result.1
         section = result.2
         errorMessage = result.3
