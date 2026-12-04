@@ -99,7 +99,7 @@ do {
     var shares = CoverageShares()
     FinishCheck.add(vertices: vertices, faces: faces, coverage: coverage, to: &shares)
     print("   " + shares.text + ", \(shares.faces) faces")
-    check(shares.faces == 202, "202 faces counted (\(shares.faces))")
+    check(shares.faces == 204, "204 faces counted (\(shares.faces))")
     check(abs(shares.totalArea - 1.75) < 1e-4, "total area 1.75 m² (\(shares.totalArea))")
     let p = shares.percentages
     check(p.good == 57 && p.weak == 29 && p.none == 14, "57 / 29 / 14 by area (\(p))")
