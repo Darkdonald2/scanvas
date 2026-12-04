@@ -40,6 +40,8 @@ enum SpaceProcessing {
             log.append("oriented to \(cameras.count) camera positions, normals match winding \(SceneExport.facesTowardNormals(mesh))")
         }
         report("Facing surfaces…", 0.018)
+        log.append(scanner.coverageSummary)
+        if let overlay = scanner.coverageOverlaySummary { log.append(overlay) }
         if colour {
             report("Colouring mesh…", 0.02)
             scanner.colourize(&mesh) { p in report("Colouring mesh…", 0.02 + 0.08 * p) }

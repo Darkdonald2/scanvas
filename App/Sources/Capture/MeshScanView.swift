@@ -17,6 +17,12 @@ struct MeshScanView: View {
     @AppStorage("smoothMesh") private var smoothMesh = true
     @AppStorage("lockExposure") private var lockExposure = true
     @AppStorage("captureWarnings") private var captureWarnings = true
+    @AppStorage("coverageView") private var coverageView = true
+    /// The eye button: coverage colours on or off for this scan (plan A4).
+    @State private var coverageOn = true
+    @State private var showLegend = false
+    @State private var legendShownAtStart = false
+    @State private var legendTask: DispatchWorkItem?
     @State private var saving = false
     @State private var status = ""
     @State private var errorMessage: String?
@@ -32,6 +38,13 @@ struct MeshScanView: View {
                 HStack {
                     Button("Cancel") { scanner.stop(); try? FileManager.default.removeItem(at: ProjectStore.folder(for: project.id)); dismiss() }
                         .buttonStyle(.bordered).tint(.white)
+                    if scanner.coverageOverlay != nil && !saving {
+                        Button { toggleCoverage() } label: {
+                            Image(systemName: coverageOn ? "eye.fill" : "eye.slash")
+                        }
+                        .buttonStyle(.bordered).tint(coverageOn ? .green : .white)
+                        .accessibilityLabel(coverageOn ? "Hide coverage colours" : "Show coverage colours")
+                    }
                     Spacer()
                     VStack(alignment: .trailing, spacing: 2) {
                         Text("\(scanner.triangleCount.formatted()) triangles").font(.footnote.monospacedDigit().weight(.semibold))
@@ -61,6 +74,9 @@ struct MeshScanView: View {
                     }
                 }
                 Spacer()
+                if showLegend && coverageOn && !saving {
+                    CoverageLegend().transition(.opacity)
+                }
                 if !saving {
                     Text("Walk slowly and sweep walls, floor and ceiling. LiDAR reaches about 5 m, so keep moving through large spaces.")
                         .font(.footnote).multilineTextAlignment(.center)
@@ -98,9 +114,22 @@ struct MeshScanView: View {
                 try? FileManager.default.createDirectory(at: photos, withIntermediateDirectories: true)
                 scanner.photoDirectory = photos
             }
+            // Coverage view (plan A4): only when photos are being taken (on-phone or raw); otherwise the coverage
+            // model stays empty and there would be nothing to colour.
+            if coverageView && (scanner.raw != nil || scanner.photoDirectory != nil) {
+                scanner.enableCoverageOverlay()
+            }
             scanner.start()
         }
-        .onDisappear { scanner.stop() }
+        .onDisappear { legendTask?.cancel(); scanner.stop() }
+        .onChange(of: scanner.rawState) { _, state in
+            // The legend shows when photos start being recorded, which is when colours start appearing.
+            if state == .recording && !legendShownAtStart && scanner.coverageOverlay != nil {
+                legendShownAtStart = true
+                flashLegend()
+            }
+        }
+        .animation(.easeInOut(duration: 0.25), value: showLegend)
         .animation(.easeInOut(duration: 0.2), value: scanner.tooFast)
         .onChange(of: scanner.tooFast) { _, fast in
             if fast && !captureWarnings { UINotificationFeedbackGenerator().notificationOccurred(.warning) }
@@ -111,6 +140,26 @@ struct MeshScanView: View {
         .alert("Could not save", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(errorMessage ?? "") }
+    }
+
+    private func toggleCoverage() {
+        coverageOn.toggle()
+        scanner.coverageOverlay?.visible = coverageOn
+        if coverageOn {
+            flashLegend()
+        } else {
+            legendTask?.cancel()
+            showLegend = false
+        }
+    }
+
+    /// Shows the coverage legend for a few seconds.
+    private func flashLegend() {
+        legendTask?.cancel()
+        showLegend = true
+        let task = DispatchWorkItem { showLegend = false }
+        legendTask = task
+        DispatchQueue.main.asyncAfter(deadline: .now() + CoverageOverlayLimits.legendSeconds, execute: task)
     }
 
     private var timeText: String {

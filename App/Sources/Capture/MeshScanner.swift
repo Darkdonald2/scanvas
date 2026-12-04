@@ -137,7 +137,14 @@ final class MeshScanner: NSObject, ObservableObject, ARSessionDelegate {
     @Published var floorEstimate: Float?
     @Published var ceilingEstimate: Float?
     var showMesh = true {
-        didSet { arView.debugOptions = showMesh ? [.showSceneUnderstanding] : [] }
+        didSet { applyDebugOptions() }
+    }
+    /// True while the coverage view (plan A4) is showing colours: RealityKit's own wireframe is hidden then, because
+    /// its colours fight with green and amber. With the overlay off the wireframe follows `showMesh` as before.
+    private var wireframeHiddenByOverlay = false
+    private func applyDebugOptions() {
+        let wireframe = showMesh && !wireframeHiddenByOverlay
+        arView.debugOptions = wireframe ? [.showSceneUnderstanding] : []
     }
     private var exposureLocked = false
     private var normalSince: TimeInterval?
@@ -166,8 +173,16 @@ final class MeshScanner: NSObject, ObservableObject, ARSessionDelegate {
     /// Keyframe photos not saved because "Move more slowly" was showing (they would be blurred).
     private(set) var photosSkippedTooFast = 0
     /// How well the saved photos cover the surface (plan A3), fed on the delegate (main) queue for every keyframe
-    /// whose photo is saved. Nothing is drawn from it yet; the coverage view (A4) and finish check (A5) read it.
+    /// whose photo is saved, or, with raw capture on, for every raw frame the recorder keeps (plan A4). The coverage
+    /// view (A4) draws it; the finish check (A5) reads it.
     let coverage = Coverage()
+    /// Photos added to `coverage` this scan (keyframe photos or raw frames).
+    private(set) var coverageFeeds = 0
+    /// The coverage view over the live mesh (plan A4). Nil unless the Space scan screen turns it on: Pipes never
+    /// do. Created, used and removed on the main queue.
+    private(set) var coverageOverlay: CoverageOverlay?
+    /// The overlay's line for processing.txt, kept when the scan stops (nil if there was no overlay).
+    private(set) var coverageOverlaySummary: String?
     // Start hold (plan A2). All of this is read and written on the ARSession delegate queue, which is the main
     // queue here (no `delegateQueue` is set); SpaceProcessing reads `startHoldSummary` after `stop()`.
     /// Mesh vertices, counted in the half-second stats pass.
@@ -246,6 +261,7 @@ final class MeshScanner: NSObject, ObservableObject, ARSessionDelegate {
         lastDepthCheck = 0
         photosSkippedTooFast = 0
         coverage.reset()
+        coverageFeeds = 0
         resetStartHold()
         startTime = Date()
         isScanning = true
@@ -253,6 +269,11 @@ final class MeshScanner: NSObject, ObservableObject, ARSessionDelegate {
 
     func stop() {
         isScanning = false
+        if let overlay = coverageOverlay {
+            coverageOverlaySummary = overlay.summary
+            overlay.removeAll()
+            coverageOverlay = nil
+        }
         setExposureLock(false)
         arView.session.pause()
     }
@@ -271,6 +292,26 @@ final class MeshScanner: NSObject, ObservableObject, ARSessionDelegate {
             device.unlockForConfiguration()
             exposureLocked = on
         } catch {}
+    }
+
+    // MARK: Coverage view (plan A4)
+
+    /// Creates the coverage view. Main queue; call before `start()`. Space scans only.
+    func enableCoverageOverlay() {
+        guard coverageOverlay == nil else { return }
+        let overlay = CoverageOverlay(arView: arView, coverage: coverage)
+        overlay.onHideWireframe = { [weak self] hide in
+            guard let self, hide != self.wireframeHiddenByOverlay else { return }
+            self.wireframeHiddenByOverlay = hide
+            self.applyDebugOptions()
+        }
+        coverageOverlay = overlay
+    }
+
+    /// One line for processing.txt: how many photos fed the coverage model and how big it got.
+    var coverageSummary: String {
+        let source = raw != nil ? "raw frames" : "keyframe photos"
+        return "coverage: \(coverageFeeds) \(source) added, \(coverage.cellCount) cells"
     }
 
     // MARK: Start hold (plan A2)
@@ -403,6 +444,8 @@ final class MeshScanner: NSObject, ObservableObject, ARSessionDelegate {
 
     func session(_ session: ARSession, didAdd anchors: [ARAnchor]) { remember(anchors) }
     func session(_ session: ARSession, didUpdate anchors: [ARAnchor]) { remember(anchors) }
+    /// The scan keeps removed mesh anchors (see `meshAnchors`); only the coverage view drops their overlay.
+    func session(_ session: ARSession, didRemove anchors: [ARAnchor]) { coverageOverlay?.remove(anchors) }
 
     private func remember(_ anchors: [ARAnchor]) {
         guard isScanning else { return }
@@ -410,6 +453,7 @@ final class MeshScanner: NSObject, ObservableObject, ARSessionDelegate {
         for case let a as ARMeshAnchor in anchors { meshAnchors[a.identifier] = a }
         for a in anchors where a.name == Self.poseAnchorName { poseAnchors[a.identifier] = a.transform }
         anchorLock.unlock()
+        coverageOverlay?.update(anchors)
         guard detectPlanes else { return }
         var floor = floorEstimate, ceiling = ceilingEstimate
         for case let p as ARPlaneAnchor in anchors where p.planeExtent.width * p.planeExtent.height > 0.5 {
@@ -538,6 +582,10 @@ final class MeshScanner: NSObject, ObservableObject, ARSessionDelegate {
         frameHandler?(frame)
         trackSpeed(frame.camera.transform, now)
         updateWarnings(frame, now)
+        if isScanning, let overlay = coverageOverlay {
+            let c = frame.camera.transform.columns.3
+            overlay.tick(cameraPosition: SIMD3<Float>(c.x, c.y, c.z))
+        }
         // How long tracking has been steady. Photos taken while ARKit is still finding its feet (the first second
         // or two, and just after it loses and regains its place) are in the wrong spot, so nothing is recorded then.
         if case .normal = frame.camera.trackingState {
@@ -572,9 +620,12 @@ final class MeshScanner: NSObject, ObservableObject, ARSessionDelegate {
             }
             if record {
                 dropPoseAnchor(frame, now)
+                let before = raw.frameCount
                 raw.consider(frame, turning: angularSpeed, walking: linearSpeed,
                              anchors: { nearbyAnchors(frame.camera.transform) },
                              poseAnchors: { nearbyPoseAnchors(frame.camera.transform) })
+                // Plan A4: raw frames are the photos Studio textures from, so they feed the coverage model.
+                if raw.frameCount > before { addRawCoverage(frame) }
             }
             let state: RawState = record ? .recording : (raw.frameCount == 0 ? .gettingReady : .paused)
             publishStartState(state)
@@ -665,6 +716,45 @@ final class MeshScanner: NSObject, ObservableObject, ARSessionDelegate {
                                       fx: kf.fx, fy: kf.fy, cx: kf.cx, cy: kf.cy, cameraToWorld: t)
         let sharp = kf.sharpness >= sharpnessMean * CoverageLimits.sharpFraction
         coverage.add(points: s.points, normals: s.normals, camera: kf.cameraPosition, sharp: sharp)
+        coverageFeeds += 1
+    }
+
+    /// Plan A4: with raw capture on the phone saves no keyframe photos (`photoDirectory` is nil), so the coverage
+    /// model is fed from each frame the raw recorder actually kept instead: those are the photos Studio textures
+    /// from, so "green" still means "a photo that will be used for texturing saw this well". Same sampling as
+    /// `addCoverage`, from the frame's own 256×192 LiDAR depth. Intrinsics are scaled to the depth map by the width
+    /// ratio, as Studio does with the same files. There is no Laplacian sharpness for raw frames (computing it
+    /// would mean reading the full-size image), so "sharp" uses the capture warning speed limits instead.
+    /// Runs on the delegate (main) queue, about 6 times a second.
+    private func addRawCoverage(_ frame: ARFrame) {
+        guard let map = frame.sceneDepth?.depthMap,
+              CVPixelBufferGetPixelFormatType(map) == kCVPixelFormatType_DepthFloat32 else { return }
+        CVPixelBufferLockBaseAddress(map, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(map, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(map) else { return }
+        let w = CVPixelBufferGetWidth(map)
+        let h = CVPixelBufferGetHeight(map)
+        let rowBytes = CVPixelBufferGetBytesPerRow(map)
+        let imageWidth = CVPixelBufferGetWidthOfPlane(frame.capturedImage, 0)
+        guard w > 0, h > 0, imageWidth > 0 else { return }
+        var depth = [Float](repeating: 0, count: w * h)
+        for y in 0..<h {
+            let row = (base + y * rowBytes).assumingMemoryBound(to: Float32.self)
+            for x in 0..<w { depth[y * w + x] = row[x] }
+        }
+        let scale: Float = Float(w) / Float(imageWidth)
+        let k = frame.camera.intrinsics
+        let fx: Float = k[0][0] * scale
+        let fy: Float = k[1][1] * scale
+        let cx: Float = k[2][0] * scale
+        let cy: Float = k[2][1] * scale
+        let t = frame.camera.transform
+        let s = Coverage.depthSamples(depth: depth, width: w, height: h, fx: fx, fy: fy, cx: cx, cy: cy, cameraToWorld: t)
+        let calmTurn = angularSpeed <= CaptureWarningLimits.maxTurnSpeed
+        let calmWalk = linearSpeed <= CaptureWarningLimits.maxWalkSpeed
+        let camera = SIMD3<Float>(t.columns.3.x, t.columns.3.y, t.columns.3.z)
+        coverage.add(points: s.points, normals: s.normals, camera: camera, sharp: calmTurn && calmWalk)
+        coverageFeeds += 1
     }
 
     /// The anchors around what the camera looks at: enough to correct drift later. (Keeping every anchor for
