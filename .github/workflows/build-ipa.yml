@@ -23,6 +23,11 @@ jobs:
         run: |
           swiftc -O App/Sources/Panorama/PanoramaStitcher.swift Tests/Panorama/main.swift -o pano-test
           ./pano-test
+      # The tour link rule (which stops the arrows lead to) is plain Foundation + simd too.
+      - name: Test the tour link rule
+        run: |
+          swiftc -O App/Sources/Panorama/TourGraph.swift Tests/TourGraph/main.swift -o tour-graph-test
+          ./tour-graph-test
       - name: Build
         run: bash make-ipa.command
       - name: Report compile errors

@@ -21,9 +21,20 @@ struct TourStop: Codable, Identifiable {
     static let panoramaName = "pano.jpg"
 }
 
+/// The path walked from one stop to the next while capturing (camera positions about every 0.25 m, ARKit world,
+/// metres). `from` and `to` are stop ids. The first and last points are the two stops' positions; the points in
+/// between were moved along with the stops when ARKit corrected them at the end of capture (see `TourGraph.shift`).
+struct TourLeg: Codable {
+    var from: Int
+    var to: Int
+    var points: [[Float]]
+}
+
 struct Tour: Codable {
     var version = 1
     var stops: [TourStop] = []
+    /// The walked paths between stops. Nil in tours made before paths were recorded.
+    var legs: [TourLeg]?
 
     static func load(_ folder: URL) -> Tour? {
         guard let data = try? Data(contentsOf: folder.appendingPathComponent(ProjectFile.tour)) else { return nil }
@@ -36,25 +47,47 @@ struct Tour: Codable {
         }
     }
 
-    /// The stops you can step to from stop `i` (indices into `stops`): the ones taken just before and after
-    /// it, plus the nearest few others on the same level. There is no knowledge of walls, so a close stop in
-    /// the next room may be offered too.
+    /// Settings switch: links follow the path walked while capturing (on by default). Off, every tour uses the
+    /// old distance rule.
+    static let pathLinksKey = "tourPathLinks"
+    static var pathLinks: Bool { UserDefaults.standard.object(forKey: pathLinksKey) as? Bool ?? true }
+
+    /// The stops you can step to from stop `i` (indices into `stops`). With walked paths: the stops walked to and
+    /// from, plus close stops whose straight line follows the walked path. Without (older tours): the stops taken
+    /// just before and after it, plus the nearest few others on the same level. See `TourGraph`.
     func links(of i: Int) -> [Int] {
-        guard stops.indices.contains(i) else { return [] }
-        var out: [Int] = []
-        for j in [i - 1, i + 1] where stops.indices.contains(j) && stops[j].stitched { out.append(j) }
-        let here = stops[i].point
-        let near = stops.indices
-            .filter { $0 != i && !out.contains($0) && stops[$0].stitched }
-            .map { j -> (Int, Float) in
-                let d = stops[j].point - here
-                return (j, abs(d.y) < 1.2 ? simd_length(SIMD2(d.x, d.z)) : .greatestFiniteMagnitude)
-            }
-            .filter { $0.1 < 5 }
-            .sorted { $0.1 < $1.1 }
-            .prefix(3)
-        out.append(contentsOf: near.map { $0.0 })
+        let positions: [SIMD3<Float>] = stops.map { $0.point }
+        let usable: [Bool] = stops.map { $0.stitched }
+        let graphLegs: [TourGraph.Leg] = Tour.pathLinks ? self.graphLegs() : []
+        return TourGraph.links(of: i, positions: positions, usable: usable, legs: graphLegs)
+    }
+
+    /// The legs with stop ids turned into indices into `stops` (legs of stops no longer in the tour are dropped).
+    func graphLegs() -> [TourGraph.Leg] {
+        guard let legs, !legs.isEmpty else { return [] }
+        var index: [Int: Int] = [:]
+        for (k, stop) in stops.enumerated() { index[stop.id] = k }
+        var out: [TourGraph.Leg] = []
+        for leg in legs {
+            guard let a = index[leg.from], let b = index[leg.to] else { continue }
+            out.append(TourGraph.Leg(from: a, to: b, points: Tour.vectors(leg.points)))
+        }
         return out
+    }
+
+    /// The walked paths seen from above (x, z), for the map.
+    func mapPaths() -> [[SIMD2<Float>]] {
+        (legs ?? []).map { leg in
+            leg.points.compactMap { q -> SIMD2<Float>? in q.count >= 3 ? SIMD2<Float>(q[0], q[2]) : nil }
+        }
+    }
+
+    static func vectors(_ points: [[Float]]) -> [SIMD3<Float>] {
+        points.compactMap { q -> SIMD3<Float>? in q.count >= 3 ? SIMD3<Float>(q[0], q[1], q[2]) : nil }
+    }
+
+    static func arrays(_ points: [SIMD3<Float>]) -> [[Float]] {
+        points.map { [$0.x, $0.y, $0.z] }
     }
 }
 
@@ -114,6 +147,8 @@ struct TourMap: View {
     var current: Int?
     var me: SIMD2<Float>?                 // where the camera is now (while capturing)
     var heading: Double?
+    /// Walked paths (x, z), drawn as thin lines under the dots. Without any, a line joins the stops in order.
+    var paths: [[SIMD2<Float>]] = []
     var onTap: ((Int) -> Void)?
 
     private struct Frame {
@@ -135,12 +170,26 @@ struct TourMap: View {
         }
     }
 
+    /// Everything the map must fit: the stops, the phone and the walked paths.
+    private var framePoints: [SIMD2<Float>] {
+        var all: [SIMD2<Float>] = points
+        if let me { all.append(me) }
+        for line in paths { all.append(contentsOf: line) }
+        return all
+    }
+
     var body: some View {
         GeometryReader { geo in
-            let all = points + (me.map { [$0] } ?? [])
-            let frame = Frame(points: all, size: geo.size)
+            let frame = Frame(points: framePoints, size: geo.size)
             Canvas { ctx, _ in
-                if points.count > 1 {
+                if !paths.isEmpty {
+                    var path = Path()
+                    for line in paths where line.count > 1 {
+                        path.move(to: frame.place(line[0]))
+                        for p in line.dropFirst() { path.addLine(to: frame.place(p)) }
+                    }
+                    ctx.stroke(path, with: .color(.white.opacity(0.4)), style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round))
+                } else if points.count > 1 {
                     var path = Path()
                     path.move(to: frame.place(points[0]))
                     for p in points.dropFirst() { path.addLine(to: frame.place(p)) }
@@ -250,7 +299,8 @@ struct TourCaptureView: View {
                     if phase == .walking && !tour.stops.isEmpty {
                         HStack {
                             TourMap(points: tour.stops.map { SIMD2($0.position[0], $0.position[2]) }, current: nil,
-                                    me: SIMD2(model.cameraPosition.x, model.cameraPosition.z), heading: model.cameraHeading)
+                                    me: SIMD2(model.cameraPosition.x, model.cameraPosition.z), heading: model.cameraHeading,
+                                    paths: livePaths)
                                 .frame(width: 130, height: 130)
                             Spacer()
                         }
@@ -285,6 +335,18 @@ struct TourCaptureView: View {
         .alert("Tour", isPresented: Binding(get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(model.errorMessage ?? "") }
+    }
+
+    /// The legs walked so far plus the one being walked now (from the last stop to the phone).
+    private var livePaths: [[SIMD2<Float>]] {
+        var out = tour.mapPaths()
+        let walked = model.walkedPath
+        if !walked.isEmpty {
+            var line: [SIMD2<Float>] = walked.map { SIMD2<Float>($0.x, $0.z) }
+            line.append(SIMD2<Float>(model.cameraPosition.x, model.cameraPosition.z))
+            out.append(line)
+        }
+        return out
     }
 
     private var warning: Bool {
@@ -341,8 +403,19 @@ struct TourCaptureView: View {
             for _ in 0..<50 where model.isSaving { try? await Task.sleep(nanoseconds: 100_000_000) }
             let photos = model.savedShots
             if photos >= 4, let end = model.endStop() {
-                tour.stops.append(TourStop(id: currentID, position: [end.position.x, end.position.y, end.position.z],
+                let here: SIMD3<Float> = end.position
+                if let previous = tour.stops.last {
+                    // The path walked from the previous stop to this one (stops discarded on the way are skipped).
+                    var walked = model.takePath()
+                    if walked.isEmpty { walked = [previous.point] }
+                    walked.append(here)
+                    var legs = tour.legs ?? []
+                    legs.append(TourLeg(from: previous.id, to: currentID, points: Tour.arrays(walked)))
+                    tour.legs = legs
+                }
+                tour.stops.append(TourStop(id: currentID, position: [here.x, here.y, here.z],
                                            anchor: end.anchor.uuidString, photos: photos))
+                model.restartPath(at: here)
                 tour.save(folder)
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
             } else {
@@ -364,11 +437,14 @@ struct TourCaptureView: View {
     private func finish() {
         // ARKit may have corrected its map since the early stops were taken; the anchors left there moved with it.
         let anchors = model.anchorTransforms()
+        var before: [Int: SIMD3<Float>] = [:]
+        for stop in tour.stops { before[stop.id] = stop.point }
         for i in tour.stops.indices {
             guard let key = tour.stops[i].anchor, let id = UUID(uuidString: key), let m = anchors[id] else { continue }
             tour.stops[i].position = [m.columns.3.x, m.columns.3.y, m.columns.3.z]
             tour.stops[i].rotation = atan2(-m.columns.0.z, m.columns.0.x)
         }
+        correctLegs(before: before)
         tour.save(folder)
         model.stop()
         phase = .building
@@ -386,6 +462,24 @@ struct TourCaptureView: View {
         }
     }
 
+    /// The walked paths were recorded in the session's coordinates at the time; move each with its two stops
+    /// (ends exactly onto the corrected stops, the middle by a blend of the two corrections).
+    private func correctLegs(before: [Int: SIMD3<Float>]) {
+        guard var legs = tour.legs, !legs.isEmpty else { return }
+        var after: [Int: SIMD3<Float>] = [:]
+        for stop in tour.stops { after[stop.id] = stop.point }
+        for k in legs.indices {
+            let leg = legs[k]
+            guard let oldA = before[leg.from], let newA = after[leg.from],
+                  let oldB = before[leg.to], let newB = after[leg.to] else { continue }
+            let startShift: SIMD3<Float> = newA - oldA
+            let endShift: SIMD3<Float> = newB - oldB
+            let moved = TourGraph.shift(Tour.vectors(leg.points), startShift: startShift, endShift: endShift)
+            legs[k].points = Tour.arrays(moved)
+        }
+        tour.legs = legs
+    }
+
     private func cancel() {
         model.stop()
         store.delete(project)
@@ -400,6 +494,8 @@ final class TourNavigator: ObservableObject {
     let scene = PanoSceneController()
     @Published private(set) var tour = Tour()
     @Published private(set) var current = -1
+    /// The tour's walked paths for the map (x, z), worked out once when the tour is opened.
+    private(set) var paths: [[SIMD2<Float>]] = []
     private var folder: URL?
     private var busy = false
     private var pushedSince: CFTimeInterval?
@@ -415,7 +511,9 @@ final class TourNavigator: ObservableObject {
 
     func open(_ folder: URL) {
         self.folder = folder
-        tour = Tour.load(folder) ?? Tour()
+        let loaded = Tour.load(folder) ?? Tour()
+        paths = loaded.mapPaths()
+        tour = loaded
         current = -1
         if let first = tour.stops.firstIndex(where: { $0.stitched }) { go(to: first, animated: false) }
     }
@@ -481,7 +579,7 @@ private struct LiveTourMap: View {
 
     var body: some View {
         TourMap(points: nav.tour.stops.map { SIMD2($0.position[0], $0.position[2]) }, current: nav.current,
-                me: nil, heading: scene.heading) { nav.go(to: $0) }
+                me: nil, heading: scene.heading, paths: nav.paths, onTap: { nav.go(to: $0) })
     }
 }
 

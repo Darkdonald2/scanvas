@@ -45,6 +45,13 @@ final class PanoramaCaptureModel: NSObject, ObservableObject, ARSessionDelegate 
     @Published private(set) var cameraHeading: Double = 0
     private var positionSum = SIMD3<Float>(0, 0, 0)
     private var lastPublished: TimeInterval = 0
+    /// Tours: where the camera went between stops since `restartPath(at:)`, a point every `pathStep` metres.
+    /// Recorded only while no 360 is being taken and tracking is normal. Not published (the map redraws with
+    /// `cameraPosition`). Main thread.
+    private(set) var walkedPath: [SIMD3<Float>] = []
+    private var recordingPath = false
+    static let pathStep: Float = 0.25
+    private static let pathLimit = 40_000
     @Published private(set) var shotsTaken = 0
     @Published private(set) var hold: Double = 0             // 0…1 while lined up and still
     @Published private(set) var arrow: Double?               // radians clockwise from up, toward the next dot
@@ -149,6 +156,25 @@ final class PanoramaCaptureModel: NSObject, ObservableObject, ARSessionDelegate 
         dots = []
     }
 
+    /// Starts recording a new stretch of walked path from `start` (the stop just taken).
+    func restartPath(at start: SIMD3<Float>) {
+        walkedPath = [start]
+        recordingPath = true
+    }
+
+    /// The path recorded since `restartPath(at:)`, and clears it.
+    func takePath() -> [SIMD3<Float>] {
+        let path = walkedPath
+        walkedPath = []
+        return path
+    }
+
+    private func recordPath(_ position: SIMD3<Float>) {
+        guard recordingPath, walkedPath.count < Self.pathLimit else { return }
+        if let last = walkedPath.last, simd_distance(last, position) < Self.pathStep { return }
+        walkedPath.append(position)
+    }
+
     var allDone: Bool { !targets.contains { !$0.done } }
 
     func start() {
@@ -226,6 +252,7 @@ final class PanoramaCaptureModel: NSObject, ObservableObject, ARSessionDelegate 
             cameraHeading = atan2(Double(forward.x), Double(-forward.z))
         }
         guard capturing else {
+            recordPath(position)
             lastForward = forward
             lastTime = now
             return
