@@ -9,6 +9,7 @@ struct SettingsView: View {
     @AppStorage("smoothMesh") private var smoothMesh = true
     @AppStorage("lockExposure") private var lockExposure = true
     @AppStorage("captureWarnings") private var captureWarnings = true
+    @AppStorage("coverageView") private var coverageView = true
     @AppStorage("cleanMesh") private var cleanMesh = false
     @AppStorage("refineCameras") private var refineCameras = true
     @AppStorage("compactTextures") private var compactTextures = true
@@ -40,8 +41,9 @@ struct SettingsView: View {
                     Toggle("Smooth mesh", isOn: $smoothMesh)
                     Toggle("Lock exposure while scanning", isOn: $lockExposure)
                     Toggle("Capture warnings", isOn: $captureWarnings)
+                    Toggle("Coverage view", isOn: $coverageView)
                 } header: { Text("Space scans") } footer: {
-                    Text("Photo textures: takes photos while you scan and wraps the mesh in them afterwards. Smooth mesh: removes LiDAR bumps and noise. Lock exposure: keeps brightness and colour the same in every photo so walls don't look patchy; turn it off if you walk between very bright and very dark areas. Capture warnings: tells you to move more slowly, closer or further away, and skips photos taken while moving too fast. Turn photo textures off for very long scans to save memory.")
+                    Text("Photo textures: takes photos while you scan and wraps the mesh in them afterwards. Smooth mesh: removes LiDAR bumps and noise. Lock exposure: keeps brightness and colour the same in every photo so walls don't look patchy; turn it off if you walk between very bright and very dark areas. Capture warnings: tells you to move more slowly, closer or further away, and skips photos taken while moving too fast. Coverage view: tints the mesh green where it is well photographed and amber where weakly, and leaves what is not photographed yet clear (the eye button hides it during a scan). Turn photo textures off for very long scans to save memory.")
                 }
                 Section {
                     Toggle("Links follow the walked path", isOn: $tourPathLinks)

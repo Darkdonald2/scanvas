@@ -124,6 +124,23 @@ final class Coverage {
         return Self.level(scoreLocked(point))
     }
 
+    /// `level(at:)` for many points (the coverage view classifies thousands of faces at once). The lock is taken
+    /// per chunk of points rather than once for all, so a long call never holds up the scanner's `add` for long.
+    func levels(at points: [SIMD3<Float>]) -> [Level] {
+        var out: [Level] = []
+        out.reserveCapacity(points.count)
+        let chunk = 2048
+        var start = 0
+        while start < points.count {
+            let end = min(points.count, start + chunk)
+            lock.lock()
+            for i in start..<end { out.append(Self.level(scoreLocked(points[i]))) }
+            lock.unlock()
+            start = end
+        }
+        return out
+    }
+
     /// Same as `level(at:)` (the name used in PLAN.md).
     func state(at point: SIMD3<Float>) -> Level { level(at: point) }
 
