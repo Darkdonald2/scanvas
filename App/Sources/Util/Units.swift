@@ -28,6 +28,13 @@ enum UnitSystem: String, CaseIterable, Identifiable {
         case .imperial: return String(format: "%.0f ft²", squareMetres * 10.7639)
         }
     }
+
+    func volume(_ cubicMetres: Float) -> String {
+        switch self {
+        case .metric: return String(format: "%.1f m³", cubicMetres)
+        case .imperial: return String(format: "%.0f ft³", cubicMetres * 35.3147)
+        }
+    }
 }
 
 /// Units written into CAD files (DXF).

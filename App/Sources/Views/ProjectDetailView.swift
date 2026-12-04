@@ -31,6 +31,10 @@ struct ProjectDetailView: View {
     @State private var confirmDelete = false
     @State private var loading = true
     @State private var processingInfo: String?
+    /// Plan D2 quantities, worked out off the main thread once per load and kept while the page is open.
+    @State private var quantities: ScanQuantities?
+    @State private var quantitiesComputing = false
+    @State private var quantitiesToken = 0
 
     private var units: UnitSystem { UnitSystem(rawValue: unitsRaw) ?? .metric }
     private var current: ScanProject { store.projects.first { $0.id == project.id } ?? project }
@@ -48,7 +52,8 @@ struct ProjectDetailView: View {
                     SceneViewer(scene: scene, mode: project.kind == .object ? .outside : viewMode, floorY: floorY,
                                 measuring: measure.measuring, move: move, lift: lift, resetToken: resetToken,
                                 onMeasure: { _ in }, heightMode: measure.heightMode, overlays: measure.overlays(units),
-                                focus: measure.focus, onEvent: { measure.handle($0) })
+                                focus: measure.focus, onEvent: { measure.handle($0) },
+                                planCeiling: project.kind == .room ? plan?.ceilingHeight : nil)
                     modelOverlay
                 } else if tab == .plan {
                     FloorPlanView(drawing: PlanDrawing(plan: project.kind == .room ? plan : nil, section: section, title: current.name, units: units))
@@ -57,6 +62,9 @@ struct ProjectDetailView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             stats
+            if project.kind == .room || project.kind == .space {
+                QuantitiesSection(quantities: quantities, computing: quantitiesComputing || loading, units: units)
+            }
         }
         .navigationTitle(current.name)
         .navigationBarTitleDisplayMode(.inline)
@@ -214,6 +222,25 @@ struct ProjectDetailView: View {
         measure.load(from: folder.appendingPathComponent(ProjectFile.measurements))
         rebuildScene()
         loading = false
+        computeQuantities()
+    }
+
+    /// Works out the quantities in the background so opening a large scan is not held up. Main thread.
+    private func computeQuantities() {
+        let kind = project.kind
+        guard kind == .room || kind == .space else { return }
+        let plan = self.plan, mesh = self.mesh, textured = self.textured
+        quantitiesToken += 1
+        let token = quantitiesToken
+        quantitiesComputing = true
+        Task.detached(priority: .utility) {
+            let q = ScanQuantities.compute(kind: kind, plan: plan, mesh: mesh, textured: textured)
+            await MainActor.run {
+                guard token == quantitiesToken else { return }
+                quantities = q
+                quantitiesComputing = false
+            }
+        }
     }
 
     private func rebuildScene() {

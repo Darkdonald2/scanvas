@@ -46,7 +46,7 @@ enum ExportFormat: String, CaseIterable, Identifiable {
         case .ply: return "CloudCompare, MeshLab, Blender (with colours)."
         case .pts: return "Autodesk ReCap → RCP for AutoCAD / Revit point clouds."
         case .xyz: return "Any point-cloud tool."
-        case .csv: return "Wall lengths, heights, openings and areas for Excel."
+        case .csv: return "Wall lengths, heights, openings, areas, volume and saved measurements for Excel."
         case .pipeReport: return "Plan with flow arrows and falls, run and segment tables, invert levels, and photos with the pipes drawn on."
         case .pipeDXF: return "AutoCAD: one layer per system (P-WP, P-SP…), 2D polylines, 3D polylines at true levels, fittings, labels, invert levels."
         case .pipeIFC: return "Revit / BIM: each segment as a pipe (IfcFlowSegment) with size, fall and invert levels, grouped by system."
@@ -96,9 +96,9 @@ enum ExportFormat: String, CaseIterable, Identifiable {
         case .room:
             return allCases.filter { $0 != .roomPlanUSDZ || hasRoomPlanUSDZ }
         case .space:
-            return [.dxfPlan, .dxf3D, .ifc, .pdfPlan, .pngPlan, .obj, .usdz, .glb, .stl, .ply, .pts, .xyz]
+            return [.dxfPlan, .dxf3D, .ifc, .pdfPlan, .pngPlan, .obj, .usdz, .glb, .stl, .ply, .pts, .xyz, .csv]
         case .object:
-            return [.usdz, .obj, .glb, .stl, .ply, .dxf3D, .ifc, .pts, .xyz]
+            return [.usdz, .obj, .glb, .stl, .ply, .dxf3D, .ifc, .pts, .xyz, .csv]
         case .pipe:
             return [.pipeReport, .pipeDXF, .pipeIFC, .pipeCSV, .pipePNG, .obj, .usdz, .glb, .ply, .pts]
         case .panorama, .tour:
@@ -142,6 +142,19 @@ enum Exporter {
         } else {
             mesh = try MeshData(contentsOf: folder.appendingPathComponent(ProjectFile.mesh))
         }
+        // Saved measurements (model coordinates, see SavedMeasurement) go into the DXF files and the CSV.
+        let measurements = SavedMeasurementFile.load(folder.appendingPathComponent(ProjectFile.measurements))
+        // Quantities for the CSV, from the full-detail mesh (before any simplification below).
+        var roomQuantities: RoomQuantities?
+        var spaceQuantities: SpaceQuantities?
+        if formats.contains(.csv) {
+            if let plan, project.kind == .room {
+                roomQuantities = RoomQuantities.compute(plan)
+            } else if project.kind == .space {
+                progress("Working out quantities…")
+                spaceQuantities = SpaceQuantities.compute(positions: mesh.positions, indices: mesh.indices)
+            }
+        }
         if project.kind != .room && options.simplify > 0 {
             progress("Simplifying mesh…")
             mesh = mesh.simplified(cell: options.simplify)
@@ -176,12 +189,15 @@ enum Exporter {
             switch format {
             case .dxfPlan:
                 if let plan, project.kind == .room {
-                    try DXFExport.floorPlan(plan, to: url, unit: options.unit, units: options.displayUnits)
+                    try DXFExport.floorPlan(plan, to: url, unit: options.unit, units: options.displayUnits,
+                                            measurements: measurements)
                 } else {
-                    try DXFExport.section(section, to: url, unit: options.unit)
+                    try DXFExport.section(section, to: url, unit: options.unit, measurements: measurements,
+                                          floor: floor, units: options.displayUnits)
                 }
             case .dxf3D:
-                try DXFExport.mesh(parts: parts, to: url, unit: options.unit, floor: floor)
+                try DXFExport.mesh(parts: parts, to: url, unit: options.unit, floor: floor, measurements: measurements,
+                                   units: options.displayUnits)
             case .ifc:
                 if let plan, project.kind == .room {
                     try IFCExport.room(plan, name: project.name, to: url)
@@ -233,8 +249,15 @@ enum Exporter {
             case .pipeReport, .pipeDXF, .pipeIFC, .pipeCSV, .pipePNG:
                 continue
             case .csv:
-                guard let plan else { continue }
-                try csv(plan, units: options.displayUnits).write(to: url, atomically: true, encoding: .utf8)
+                var text = ""
+                if project.kind == .room {
+                    guard let plan else { continue }
+                    text = csv(plan, units: options.displayUnits)
+                }
+                text += quantitiesCSV(room: roomQuantities, space: spaceQuantities, units: options.displayUnits)
+                text += measurementsCSV(measurements, floor: floor, units: options.displayUnits)
+                if text.isEmpty { text = csvRow(["No saved measurements"]) + "\n" }
+                try text.write(to: url, atomically: true, encoding: .utf8)
             }
             urls.append(url)
         }
@@ -264,5 +287,79 @@ enum Exporter {
         rows.append("\"Total wall length\",\"\(units.length(plan.wallLength))\",\(num(plan.wallLength, 100))")
         rows.append("\"Ceiling height\",\"\(units.length(plan.ceilingHeight))\",\(num(plan.ceilingHeight, 100))")
         return rows.joined(separator: "\n") + "\n"
+    }
+
+    /// One CSV row with every field quoted.
+    static func csvRow(_ fields: [String]) -> String {
+        fields.map { "\"" + $0.replacingOccurrences(of: "\"", with: "\"\"") + "\"" }.joined(separator: ",")
+    }
+
+    /// The "Quantities" section (plan D2), appended after the existing rows so older readers still parse the file.
+    /// Columns: name, value in the user's units, value in metres, the metric unit, note. Empty when there is nothing.
+    static func quantitiesCSV(room: RoomQuantities?, space: SpaceQuantities?, units: UnitSystem) -> String {
+        var rows: [String] = []
+        func add(_ name: String, _ value: Float?, _ kind: String, note: String = "") {
+            guard let value else {
+                rows.append(csvRow([name, "not available", "", "", note]))
+                return
+            }
+            let shown: String
+            let unit: String
+            switch kind {
+            case "area": shown = units.area(value); unit = "m2"
+            case "volume": shown = units.volume(value); unit = "m3"
+            default: shown = units.length(value); unit = "m"
+            }
+            rows.append(csvRow([name, shown, num(value, 1000), unit, note]))
+        }
+        if let q = room {
+            rows.append(csvRow(["Quantities"]))
+            rows.append(csvRow(["Quantity", "Value", "Value (metric)", "Unit", "Note"]))
+            add("Floor area", q.floorArea, "area", note: q.floorNote ?? "")
+            add("Wall area (net)", q.wallNetArea, "area", note: "One face of every wall, less doors, windows and openings")
+            add("Wall area (gross)", q.wallGrossArea, "area")
+            add("Openings in walls", q.wallOpeningArea, "area")
+            add("Ceiling height", q.ceilingHeight, "length")
+            add("Volume", q.volume, "volume", note: "Floor area x ceiling height")
+            rows.append("")
+            rows.append(csvRow(["Wall", "Label", "Length (m)", "Height (m)", "Gross area (m2)", "Openings (m2)",
+                                "Net area (m2)", "Openings", "Net area"]))
+            for (i, w) in q.walls.enumerated() {
+                rows.append(csvRow(["Wall \(i + 1)", w.label, num(w.length, 1000), num(w.height, 1000), num(w.grossArea, 1000),
+                                    num(w.openingArea, 1000), num(w.netArea, 1000), "\(w.openingCount)", units.area(w.netArea)]))
+            }
+        } else if let q = space {
+            rows.append(csvRow(["Quantities (approximate, from the scan's surface)"]))
+            rows.append(csvRow(["Quantity", "Value", "Value (metric)", "Unit", "Note"]))
+            add("Floor area, approximate", q.floorArea, "area",
+                note: "Near-level faces within 15 cm of the floor height; floor hidden under furniture is not included")
+            add("Ceiling height, approximate", q.ceilingHeight, "length")
+            if q.volume != nil {
+                add("Volume, approximate", q.volume, "volume", note: "Enclosed by the scanned surface")
+            } else {
+                add("Volume, approximate", nil, "volume", note: "not available: " + (q.volumeNote ?? SpaceQuantities.openingsNote))
+            }
+            add("Volume estimate, approximate", q.volumeEstimate, "volume", note: "Estimate: floor area x ceiling height")
+        }
+        guard !rows.isEmpty else { return "" }
+        return "\n" + rows.joined(separator: "\n") + "\n"
+    }
+
+    /// The "Saved measurements" section (plan D3). Points use the DXF's axes and floor: X right, Y forward, Z up
+    /// from `floor` (MeshData.toCAD). Empty when nothing is saved.
+    static func measurementsCSV(_ list: [SavedMeasurement], floor: Float, units: UnitSystem) -> String {
+        guard !list.isEmpty else { return "" }
+        var rows: [String] = []
+        rows.append(csvRow(["Saved measurements"]))
+        rows.append(csvRow(["Name", "Kind", "Length", "Length (m)", "A X (m)", "A Y (m)", "A Z (m)",
+                            "B X (m)", "B Y (m)", "B Z (m)"]))
+        for (i, m) in list.enumerated() {
+            let a = MeshData.toCAD(m.a, floor: floor)
+            let b = MeshData.toCAD(m.b, floor: floor)
+            let kind = m.kind == .height ? "Height" : "Distance"
+            rows.append(csvRow([m.title(number: i + 1), kind, units.length(m.length), num(m.length, 1000),
+                                num(a.x, 1000), num(a.y, 1000), num(a.z, 1000), num(b.x, 1000), num(b.y, 1000), num(b.z, 1000)]))
+        }
+        return "\n" + rows.joined(separator: "\n") + "\n"
     }
 }

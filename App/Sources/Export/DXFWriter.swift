@@ -106,9 +106,11 @@ enum DXFExport {
     ]
 
     /// 2D architectural floor plan: walls with door/window gaps, door swings, windows, furniture, dimensions and labels.
-    static func floorPlan(_ plan: PlanModel, to url: URL, unit: CADUnit, units: UnitSystem) throws {
+    static func floorPlan(_ plan: PlanModel, to url: URL, unit: CADUnit, units: UnitSystem,
+                          measurements: [SavedMeasurement] = []) throws {
         let b = plan.bounds
-        let dxf = try DXFWriter(url: url, unit: unit, layers: planLayers,
+        let layers = measurements.isEmpty ? planLayers : planLayers + [measureLayer]
+        let dxf = try DXFWriter(url: url, unit: unit, layers: layers,
                                 extents: (SIMD3(b.min, 0), SIMD3(b.max, plan.ceilingHeight)))
         let textH: Float = 0.12
 
@@ -162,19 +164,27 @@ enum DXFExport {
             dxf.text("Area " + units.area(abs(Geometry.polygonArea(outline))), at: Geometry.centroid(outline) - SIMD2(0, 0.3),
                      height: textH * 1.2, layer: "A-ANNO-TEXT")
         }
+        // A room model's coordinates are the plan's with Y up and the floor at 0 (PlanMesher.world), so toCAD with
+        // floor 0 gives plan coordinates.
+        writeMeasurements(measurements, to: dxf, floor: 0, units: units)
         dxf.finish()
     }
 
     /// 3D DXF made of 3DFACEs, one layer per part (e.g. walls, floor, furniture).
-    static func mesh(parts: [(String, MeshData)], to url: URL, unit: CADUnit, floor: Float) throws {
+    static func mesh(parts: [(String, MeshData)], to url: URL, unit: CADUnit, floor: Float,
+                     measurements: [SavedMeasurement] = [], units: UnitSystem = .metric) throws {
         var lo = SIMD3<Float>(repeating: .greatestFiniteMagnitude), hi = -lo
         for (_, m) in parts where !m.positions.isEmpty {
             let b = m.bounds
             for p in [b.min, b.max] { let q = MeshData.toCAD(p, floor: floor); lo = simd_min(lo, q); hi = simd_max(hi, q) }
         }
+        for m in measurements {
+            for p in [m.a, m.b] { let q = MeshData.toCAD(p, floor: floor); lo = simd_min(lo, q); hi = simd_max(hi, q) }
+        }
         if lo.x > hi.x { lo = .zero; hi = .zero }
         let palette = [7, 9, 3, 30, 4, 5, 6, 1, 2, 8]
-        let layers = parts.enumerated().map { DXFWriter.Layer(name: layerName($1.0), color: palette[$0 % palette.count]) }
+        var layers = parts.enumerated().map { DXFWriter.Layer(name: layerName($1.0), color: palette[$0 % palette.count]) }
+        if !measurements.isEmpty { layers.append(measureLayer) }
         let dxf = try DXFWriter(url: url, unit: unit, layers: layers, extents: (SIMD3(min(lo.x, hi.x), min(lo.y, hi.y), min(lo.z, hi.z)), hi))
         for (name, m) in parts {
             let layer = layerName(name)
@@ -185,20 +195,44 @@ enum DXFExport {
                 dxf.face(a, b, c, layer: layer)
             }
         }
+        writeMeasurements(measurements, to: dxf, floor: floor, units: units)
         dxf.finish()
     }
 
     /// Plan section of a mesh (e.g. at 1.2 m) as lines, for drafting over in AutoCAD.
+    /// `floor` is the model Y the section was cut from (as for `mesh`); it only places saved measurements.
     static func section(_ segments: [(SIMD2<Float>, SIMD2<Float>)], floorOutline: [(SIMD2<Float>, SIMD2<Float>)] = [],
-                        to url: URL, unit: CADUnit) throws {
+                        to url: URL, unit: CADUnit, measurements: [SavedMeasurement] = [], floor: Float = 0,
+                        units: UnitSystem = .metric) throws {
         let pts = segments.flatMap { [$0.0, $0.1] }
         let b = Geometry.bounds(pts)
-        let dxf = try DXFWriter(url: url, unit: unit,
-                                layers: [.init(name: "SCAN-SECTION", color: 7), .init(name: "SCAN-FLOOR", color: 8)],
+        var layers: [DXFWriter.Layer] = [.init(name: "SCAN-SECTION", color: 7), .init(name: "SCAN-FLOOR", color: 8)]
+        if !measurements.isEmpty { layers.append(measureLayer) }
+        let dxf = try DXFWriter(url: url, unit: unit, layers: layers,
                                 extents: (SIMD3(b.min, 0), SIMD3(b.max, 0)))
         for (a, c) in segments { dxf.line(a, c, layer: "SCAN-SECTION") }
         for (a, c) in floorOutline { dxf.line(a, c, layer: "SCAN-FLOOR") }
+        writeMeasurements(measurements, to: dxf, floor: floor, units: units)
         dxf.finish()
+    }
+
+    // MARK: Saved measurements (plan D3)
+
+    static let measureLayer = DXFWriter.Layer(name: "MEASURE", color: 6)
+
+    /// Each saved measurement as a 3D line between its points plus a text label ("Distance 1 2.35 m") at the middle,
+    /// on layer MEASURE. Points go through the same ARKit → CAD mapping as the mesh (`MeshData.toCAD` with the
+    /// export's floor height); the text sits on the drawing plane (Z = 0) at the line's middle in plan.
+    static func writeMeasurements(_ list: [SavedMeasurement], to dxf: DXFWriter, floor: Float, units: UnitSystem) {
+        let textH: Float = 0.1
+        for (i, m) in list.enumerated() {
+            let a = MeshData.toCAD(m.a, floor: floor)
+            let b = MeshData.toCAD(m.b, floor: floor)
+            dxf.line(a, b, layer: measureLayer.name)
+            let mid = SIMD2<Float>((a.x + b.x) / 2, (a.y + b.y) / 2)
+            let at = mid + SIMD2<Float>(0, textH)
+            dxf.text(m.title(number: i + 1) + " " + units.length(m.length), at: at, height: textH, layer: measureLayer.name)
+        }
     }
 
     static func layerName(_ s: String) -> String {
