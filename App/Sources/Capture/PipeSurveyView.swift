@@ -64,6 +64,7 @@ struct PipeSurveyView: View {
                     ProgressView(value: progress).frame(width: 220)
                     Text(status).font(.callout).multilineTextAlignment(.center)
                     Text("Keep the app open.").font(.caption).foregroundStyle(.secondary)
+                    StudioSendBanner(projectID: project.id, onPage: false)
                 }
                 .padding(24).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
             }
@@ -345,6 +346,8 @@ struct PipeSurveyView: View {
         let colour = captureColour
         let smooth = smoothMesh
         let scanner = self.scanner
+        // Plan G2: look for Studio ("Send now", or automatic sending). Never waits.
+        if scanner.raw != nil { StudioAutoSend.shared.scanFinished(project) }
         Task.detached(priority: .userInitiated) {
             let folder = ProjectStore.folder(for: project.id)
             var survey = base

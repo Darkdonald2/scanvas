@@ -86,6 +86,12 @@ jobs:
         run: |
           swiftc -O App/Sources/Panorama/TourGraph.swift App/Sources/Export/FlyThroughPath.swift Tests/FlyThrough/main.swift -o fly-test
           ./fly-test
+      # Automatic sending to Scanvas Studio (plan G2): when to look for Studio, the retry decision, which files to
+      # send and the status texts are plain Foundation (see Tests/StudioTransfer/main.swift).
+      - name: Test the Studio transfer rules
+        run: |
+          swiftc -O App/Sources/Process/StudioSendLogic.swift Tests/StudioTransfer/main.swift -o studio-transfer-test
+          ./studio-transfer-test
       - name: Build
         run: bash make-ipa.command
       # The tour web export (plan B3) reads its page from the app bundle: check it was copied in with its marker.

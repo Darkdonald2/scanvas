@@ -11,7 +11,8 @@ import Network
 //   PUT  /upload/<transfer>/<path>     one whole file (no ranges; the file is overwritten)
 //   POST /done/<transfer>?name=..&files=N
 //   GET  /result/<transfer>            processing state; GET /result/<transfer>/model.glb the finished model
-// There is no way to ask which files Studio already has, so a send always uploads every file.
+// There is no way to ask which files Studio already has, so a send always uploads every file. studio-send.json
+// (StudioSendRecord) is in the scan's folder, outside Raw/, so it is never sent.
 
 /// Where a scan was sent, so its processed model can be fetched back later.
 struct StudioLink: Codable {
@@ -127,7 +128,11 @@ final class StudioBrowser: ObservableObject {
 
 /// Sends one raw capture to Scanvas Studio, one file at a time. No UI: progress goes to a callback.
 enum StudioTransfer {
-    struct SendError: Error { var message: String }
+    struct SendError: Error {
+        var message: String
+        /// Studio refused the pairing code.
+        var refused = false
+    }
 
     /// Where a send has got to. `file` counts from 1.
     struct Progress {
@@ -150,7 +155,8 @@ enum StudioTransfer {
         let (_, response) = try await URLSession.shared.data(for: hello)
         try check(response)
         package.prepare()
-        let files = package.files()
+        // Studio's receiver has no way to say which files it already has, so this is every file (plan G2).
+        let files = StudioSendRules.filesToSend(package.files(), receiverHas: [:])
         let total = max(1, files.reduce(Int64(0)) { $0 + $1.size })
         var sent: Int64 = 0
         for (i, file) in files.enumerated() {
@@ -186,12 +192,14 @@ enum StudioTransfer {
         try check(r)
         let link = StudioLink(host: computer.host, port: computer.port, transfer: transfer, code: code, computer: computer.name)
         link.save(package)
+        // Sent: no longer waiting to be sent automatically (plan G2).
+        StudioSendRecord.remove(in: package.folder.deletingLastPathComponent())
         return link
     }
 
     private static func check(_ response: URLResponse) throws {
         guard let http = response as? HTTPURLResponse else { return }
-        if http.statusCode == 403 { throw SendError(message: "Wrong pairing code. Type the code shown in Scanvas Studio.") }
+        if http.statusCode == 403 { throw SendError(message: "Wrong pairing code. Type the code shown in Scanvas Studio.", refused: true) }
         if http.statusCode >= 400 { throw SendError(message: "The computer refused the file (error \(http.statusCode)).") }
     }
 }

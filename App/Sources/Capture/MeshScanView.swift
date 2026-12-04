@@ -109,6 +109,7 @@ struct MeshScanView: View {
                     ProgressView(value: center.activity[project.id]?.progress ?? progress).frame(width: 220)
                     Text(center.activity[project.id]?.status ?? status).font(.callout).multilineTextAlignment(.center)
                     Text(leaveNote).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    StudioSendBanner(projectID: project.id, onPage: false)
                 }
                 .padding(24).frame(maxWidth: 340)
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
@@ -303,6 +304,8 @@ struct MeshScanView: View {
         status = "Processing…"
         center.finishSpaceScan(project, collected: collected, scanner: scanner,
                                smooth: smoothMesh, colour: captureColour, fillHoles: fillHoles)
+        // Plan G2: look for Studio ("Send now", or automatic sending). Never waits.
+        if scanner.raw != nil { StudioAutoSend.shared.scanFinished(project) }
     }
 
     // MARK: Processing (plan E2)

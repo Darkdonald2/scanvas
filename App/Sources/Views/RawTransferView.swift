@@ -9,6 +9,8 @@ struct RawTransferView: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var browser = StudioBrowser()
     @StateObject private var sender = StudioSender()
+    /// Plan G2: an automatic send of this scan may be under way; this screen waits for it.
+    @ObservedObject private var autoSend = StudioAutoSend.shared
     @AppStorage("studioCode") private var code = ""
     @AppStorage("studioAddress") private var manualAddress = ""
     @State private var zipURL: URL?
@@ -47,7 +49,7 @@ struct RawTransferView: View {
                         Button { sender.send(package, to: computer, code: code) } label: {
                             Label("Send to \(computer.name)", systemImage: "desktopcomputer")
                         }
-                        .disabled(sender.sending || code.isEmpty)
+                        .disabled(sender.sending || code.isEmpty || autoSending)
                     }
                     HStack {
                         TextField("Or type its address, e.g. 192.168.1.20", text: $manualAddress)
@@ -55,7 +57,10 @@ struct RawTransferView: View {
                         Button("Send") {
                             if let c = parse(manualAddress) { sender.send(package, to: c, code: code) }
                         }
-                        .disabled(sender.sending || code.isEmpty || parse(manualAddress) == nil)
+                        .disabled(sender.sending || code.isEmpty || parse(manualAddress) == nil || autoSending)
+                    }
+                    if autoSending, let s = autoSend.statuses[project.id] {
+                        Text(s.text).font(.footnote).foregroundStyle(.secondary)
                     }
                     if sender.sending || sender.done {
                         ProgressView(value: sender.progress)
@@ -136,6 +141,7 @@ struct RawTransferView: View {
             }
         }
         .onAppear {
+            autoSend.transferScreenOpened(project.id)
             browser.start()
             UIApplication.shared.isIdleTimerDisabled = true
             let p = package
@@ -146,12 +152,15 @@ struct RawTransferView: View {
             }
         }
         .onDisappear {
+            autoSend.transferScreenClosed(project.id)
             browser.stop()
             sender.cancel()
             UIApplication.shared.isIdleTimerDisabled = false
             if let zipURL { try? FileManager.default.removeItem(at: zipURL) }
         }
     }
+
+    private var autoSending: Bool { autoSend.currentID == project.id }
 
     private func parse(_ text: String) -> StudioComputer? {
         let t = text.trimmingCharacters(in: .whitespaces)
