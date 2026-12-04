@@ -15,6 +15,7 @@ struct ScanvasApp: App {
             HomeView()
                 .environmentObject(store)
                 .tint(Color.accentColor)
+                .firstRunGuide()
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {

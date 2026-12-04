@@ -148,7 +148,14 @@ enum StudioTransfer {
     static func send(_ package: RawPackage, to computer: StudioComputer, code: String,
                      transfer: String = UUID().uuidString,
                      report: @escaping @MainActor (Progress) -> Void) async throws -> StudioLink {
-        let base = "http://\(computer.host):\(computer.port)"
+        // Plan H1: plain HTTP is allowed only to IP addresses and .local names, so a typed name such as
+        // studio-pc.lan is looked up first (off the main thread) and the IP address is used instead.
+        let typed = computer.host
+        let resolved = await Task.detached { LocalAddress.connectableHost(typed) }.value
+        guard let host = resolved else {
+            throw SendError(message: "Couldn't find \(typed) on this network. Type the computer's IP address shown in Scanvas Studio instead.")
+        }
+        let base = "http://\(host):\(computer.port)"
         var hello = URLRequest(url: URL(string: base + "/hello")!)
         hello.timeoutInterval = 8
         hello.setValue(code, forHTTPHeaderField: "X-Scanvas-Code")
@@ -190,7 +197,7 @@ enum StudioTransfer {
         finish.setValue(code, forHTTPHeaderField: "X-Scanvas-Code")
         let (_, r) = try await URLSession.shared.data(for: finish)
         try check(r)
-        let link = StudioLink(host: computer.host, port: computer.port, transfer: transfer, code: code, computer: computer.name)
+        let link = StudioLink(host: host, port: computer.port, transfer: transfer, code: code, computer: computer.name)
         link.save(package)
         // Sent: no longer waiting to be sent automatically (plan G2).
         StudioSendRecord.remove(in: package.folder.deletingLastPathComponent())

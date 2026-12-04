@@ -24,6 +24,9 @@ struct SettingsView: View {
     @AppStorage(Tour.worldMapKey) private var tourWorldMap = true
     @AppStorage(PanoramaCaptureModel.brightWindowsKey) private var panoBrightWindows = true
     @AppStorage(PanoramaBuilder.floorPatchKey) private var panoFloorPatch = PanoramaStitcher.FloorPatch.blur.rawValue
+    // Plan H3: guide and privacy policy (their section is just above About).
+    @State private var showGuide = false
+    @State private var showPrivacy = false
 
     var body: some View {
         NavigationStack {
@@ -93,8 +96,16 @@ struct SettingsView: View {
                 } header: { Text("Processing (testing)") } footer: {
                     Text("New processing steps you can switch on and off to compare. Each scan's ⋯ menu shows which ones it was made with. Resume after leaving the app: when a Space scan is finished, its data is saved first (a few seconds, and up to about 200 MB until processing is done), so processing can pick up from the last finished step if the app is closed. Processing continues if iOS allows it; otherwise it resumes when you open the scan. Off: keep the app open while processing, as before.")
                 }
+                // MARK: Plan H3: guide and privacy
+                Section {
+                    Button { showGuide = true } label: { Label("Show the guide again", systemImage: "questionmark.circle") }
+                    Button { showPrivacy = true } label: { Label("Privacy policy", systemImage: "lock.shield") }
+                    Link(destination: WelcomeGuide.privacyURL) { Label("Privacy policy online", systemImage: "safari") }
+                } header: { Text("Help and privacy") } footer: {
+                    Text("Scanvas has no account, no analytics and no tracking. A scan leaves this device only when you send it to your own computer or share it.")
+                }
                 Section("About") {
-                    LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
+                    LabeledContent("Version", value: Self.versionText)
                     Text("Scanvas is free: unlimited scans and every export format, with no account and no subscription. Scans stay on your device.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
@@ -103,5 +114,16 @@ struct SettingsView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
+        // Plan H3.
+        .sheet(isPresented: $showGuide) { WelcomeGuideView() }
+        .sheet(isPresented: $showPrivacy) { PrivacyPolicyView() }
+    }
+
+    /// Plan H4: "1.1.0 (42)": the marketing version from project.yml and the build number (TestFlight's run number).
+    static var versionText: String {
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "?"
+        let build = info?["CFBundleVersion"] as? String ?? "?"
+        return "\(version) (\(build))"
     }
 }
