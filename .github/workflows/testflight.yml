@@ -82,6 +82,14 @@ jobs:
           security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
           security default-keychain -s "$KC"
           sed -e "s/TEAM_ID/$TEAM_ID/" ci/ExportOptions.plist > "$RUNNER_TEMP/ExportOptions.plist"
+      # Each signed archive on a fresh machine creates a development certificate; remove the ones earlier runs
+      # (and, at the end, this run) created, so the account never reaches its certificate limit.
+      - name: Remove certificates left by earlier runs
+        if: steps.setup.outputs.sign == 'yes'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" -q install "pyjwt[crypto]"
+          "$RUNNER_TEMP/venv/bin/python" ci/revoke_ci_certs.py
       - name: Archive and sign
         if: steps.setup.outputs.sign == 'yes'
         run: |
@@ -128,5 +136,8 @@ jobs:
       - name: Clean up
         if: always()
         run: |
+          if [ "${{ steps.setup.outputs.sign }}" = "yes" ] && [ -x "$RUNNER_TEMP/venv/bin/python" ]; then
+            "$RUNNER_TEMP/venv/bin/python" ci/revoke_ci_certs.py || true
+          fi
           rm -rf "$RUNNER_TEMP/keys"
           security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2>/dev/null || true
