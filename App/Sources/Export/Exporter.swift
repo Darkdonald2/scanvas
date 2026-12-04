@@ -5,6 +5,8 @@ enum ExportFormat: String, CaseIterable, Identifiable {
     case pipeReport, pipeDXF, pipeIFC, pipeCSV, pipePNG
     case dxfPlan, dxf3D, ifc, pdfPlan, pngPlan, obj, usdz, roomPlanUSDZ, glb, stl, ply, pts, xyz, csv
     case tourWeb
+    /// Plan F2: pinned notes with photos and close-ups, measurements and quantities (InspectionReport.swift).
+    case inspectionPDF
 
     var id: String { rawValue }
 
@@ -30,6 +32,7 @@ enum ExportFormat: String, CaseIterable, Identifiable {
         case .pipeCSV: return "Pipe schedule · CSV"
         case .pipePNG: return "Pipe plan · PNG"
         case .tourWeb: return "Web tour (zip)"
+        case .inspectionPDF: return "Inspection report (PDF)"
         }
     }
 
@@ -55,6 +58,7 @@ enum ExportFormat: String, CaseIterable, Identifiable {
         case .pipeCSV: return "Every point with X, Y, level, invert, chainage and the fall to the next point."
         case .pipePNG: return "Plan image for messages."
         case .tourWeb: return "A web page with every stitched stop, the floor arrows and a map. Unzip it and open index.html in any browser, or put the folder on any website. Nothing is sent anywhere."
+        case .inspectionPDF: return "Every pinned note with its photo, a close-up of the model and its position; overview pictures with numbered pins; saved measurements and quantities."
         }
     }
 
@@ -77,6 +81,7 @@ enum ExportFormat: String, CaseIterable, Identifiable {
         case .pipeIFC: return "ifc"
         case .pipePNG: return "png"
         case .tourWeb: return "zip"
+        case .inspectionPDF: return "pdf"
         }
     }
 
@@ -92,6 +97,7 @@ enum ExportFormat: String, CaseIterable, Identifiable {
         case .pipeCSV: return "-schedule"
         case .pipePNG: return "-plan"
         case .tourWeb: return "-web"
+        case .inspectionPDF: return "-inspection"
         default: return ""
         }
     }
@@ -101,11 +107,11 @@ enum ExportFormat: String, CaseIterable, Identifiable {
         case .room:
             return allCases.filter { $0 != .tourWeb && ($0 != .roomPlanUSDZ || hasRoomPlanUSDZ) }
         case .space:
-            return [.dxfPlan, .dxf3D, .ifc, .pdfPlan, .pngPlan, .obj, .usdz, .glb, .stl, .ply, .pts, .xyz, .csv]
+            return [.dxfPlan, .dxf3D, .ifc, .pdfPlan, .pngPlan, .obj, .usdz, .glb, .stl, .ply, .pts, .xyz, .csv, .inspectionPDF]
         case .object:
-            return [.usdz, .obj, .glb, .stl, .ply, .dxf3D, .ifc, .pts, .xyz, .csv]
+            return [.usdz, .obj, .glb, .stl, .ply, .dxf3D, .ifc, .pts, .xyz, .csv, .inspectionPDF]
         case .pipe:
-            return [.pipeReport, .pipeDXF, .pipeIFC, .pipeCSV, .pipePNG, .obj, .usdz, .glb, .ply, .pts]
+            return [.pipeReport, .pipeDXF, .pipeIFC, .pipeCSV, .pipePNG, .obj, .usdz, .glb, .ply, .pts, .inspectionPDF]
         case .panorama:
             return []          // shared straight from its own page
         case .tour:
@@ -136,15 +142,29 @@ enum Exporter {
         let safeName = project.name.components(separatedBy: CharacterSet(charactersIn: "/\\:?%*|\"<>")).joined(separator: "-")
         let outDir = ProjectStore.exportsRoot.appendingPathComponent(safeName, isDirectory: true)
         try fm.createDirectory(at: outDir, withIntermediateDirectories: true)
+        // Plan F2: the inspection report reads the project folder itself (any kind with the 3D viewer), so it is
+        // written first and the other formats follow unchanged.
+        var reportURLs: [URL] = []
+        if formats.contains(.inspectionPDF) && InspectionReport.supports(project.kind) {
+            let url = outDir.appendingPathComponent(safeName + ExportFormat.inspectionPDF.suffix + ".pdf")
+            try? fm.removeItem(at: url)
+            progress("Writing \(ExportFormat.inspectionPDF.title)…")
+            try InspectionReport.write(project: project, folder: folder, units: options.displayUnits, to: url,
+                                       progress: progress)
+            reportURLs.append(url)
+        }
+        let rest = formats.subtracting([.inspectionPDF])
+        if rest.isEmpty { return reportURLs }
         if project.kind == .pipe {
-            return try PipeExport.export(project: project, folder: folder, formats: formats, options: options,
-                                         outDir: outDir, safeName: safeName, progress: progress)
+            let urls = try PipeExport.export(project: project, folder: folder, formats: rest, options: options,
+                                             outDir: outDir, safeName: safeName, progress: progress)
+            return reportURLs + urls
         }
         if project.kind == .tour {
-            guard formats.contains(.tourWeb) else { return [] }
+            guard rest.contains(.tourWeb) else { return reportURLs }
             let zip = try TourWebExport.export(name: project.name, folder: folder, outDir: outDir,
                                                safeName: safeName, progress: progress)
-            return [zip]
+            return reportURLs + [zip]
         }
 
         let plan: PlanModel? = (try? Data(contentsOf: folder.appendingPathComponent(ProjectFile.plan)))
@@ -160,7 +180,7 @@ enum Exporter {
         // Quantities for the CSV, from the full-detail mesh (before any simplification below).
         var roomQuantities: RoomQuantities?
         var spaceQuantities: SpaceQuantities?
-        if formats.contains(.csv) {
+        if rest.contains(.csv) {
             if let plan, project.kind == .room {
                 roomQuantities = RoomQuantities.compute(plan)
             } else if project.kind == .space {
@@ -189,13 +209,13 @@ enum Exporter {
             ? try? TexturedMesh(contentsOf: folder.appendingPathComponent(ProjectFile.textured)) : nil
 
         var section: [(SIMD2<Float>, SIMD2<Float>)] = []
-        if project.kind == .space && (formats.contains(.dxfPlan) || formats.contains(.pdfPlan) || formats.contains(.pngPlan)) {
+        if project.kind == .space && (rest.contains(.dxfPlan) || rest.contains(.pdfPlan) || rest.contains(.pngPlan)) {
             progress("Cutting plan section…")
             section = mesh.section(atHeight: options.sectionHeight, floor: floor)
         }
 
         var urls: [URL] = []
-        for format in ExportFormat.allCases where formats.contains(format) {
+        for format in ExportFormat.allCases where rest.contains(format) {
             let url = outDir.appendingPathComponent(safeName + format.suffix + "." + format.fileExtension)
             try? fm.removeItem(at: url)
             progress("Writing \(format.title)…")
@@ -259,7 +279,7 @@ enum Exporter {
                 try MeshFormats.pts(mesh, floor: floor, to: url)
             case .xyz:
                 try MeshFormats.xyz(mesh, floor: floor, to: url)
-            case .pipeReport, .pipeDXF, .pipeIFC, .pipeCSV, .pipePNG, .tourWeb:
+            case .pipeReport, .pipeDXF, .pipeIFC, .pipeCSV, .pipePNG, .tourWeb, .inspectionPDF:
                 continue
             case .csv:
                 var text = ""
@@ -274,7 +294,7 @@ enum Exporter {
             }
             urls.append(url)
         }
-        return urls
+        return reportURLs + urls
     }
 
     /// Zips a folder with the system's built-in archiver (the same one Files uses).

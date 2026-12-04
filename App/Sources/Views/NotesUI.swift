@@ -455,13 +455,18 @@ struct CameraPicker: UIViewControllerRepresentable {
 
 // MARK: List
 
-/// Every pinned note: tap to show it in 3D, swipe to edit or delete.
+/// Every pinned note: tap to show it in 3D, swipe to edit or delete. Also makes the inspection report (plan F2).
 struct NotesListSheet: View {
     @ObservedObject var session: NoteSession
     let project: ScanProject
     let units: UnitSystem
     @Environment(\.dismiss) private var dismiss
     @State private var editing: NoteDraft?
+    @State private var reportWorking = false
+    @State private var reportStatus = ""
+    @State private var reportFiles: [URL] = []
+    @State private var sharingReport = false
+    @State private var reportError: String?
 
     var body: some View {
         NavigationStack {
@@ -477,6 +482,16 @@ struct NotesListSheet: View {
                 } footer: {
                     if !session.notes.isEmpty { Text("Tap one to show it in the 3D view. Swipe left to edit or delete.") }
                 }
+                if InspectionReport.supports(project.kind) {
+                    Section {
+                        Button { makeReport() } label: {
+                            Label("Inspection report", systemImage: "doc.richtext")
+                        }
+                        .disabled(reportWorking || session.folder == nil)
+                    } footer: {
+                        Text("A PDF with every note, its photo and a close-up of the model, the saved measurements and the quantities. Also under Export.")
+                    }
+                }
             }
             .navigationTitle("Notes")
             .navigationBarTitleDisplayMode(.inline)
@@ -485,6 +500,46 @@ struct NotesListSheet: View {
             }
             .sheet(item: $editing) { draft in
                 NoteEditorSheet(session: session, draft: draft)
+            }
+            .sheet(isPresented: $sharingReport) { ShareSheet(items: reportFiles) }
+            .overlay {
+                if reportWorking {
+                    VStack(spacing: 12) { ProgressView(); Text(reportStatus).font(.callout) }
+                        .padding(24).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+                }
+            }
+            .alert("Report failed", isPresented: Binding(get: { reportError != nil }, set: { if !$0 { reportError = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: { Text(reportError ?? "") }
+        }
+    }
+
+    /// Writes the inspection report through the exporter (same file and place as Export › Inspection report) and
+    /// offers it to share. The work runs off the main thread.
+    private func makeReport() {
+        guard let folder = session.folder, !reportWorking else { return }
+        reportWorking = true
+        reportStatus = "Preparing…"
+        var options = ExportOptions()
+        options.displayUnits = units
+        let project = self.project
+        Task.detached(priority: .userInitiated) {
+            do {
+                let urls = try Exporter.export(project: project, folder: folder, formats: [.inspectionPDF],
+                                               options: options) { s in
+                    Task { @MainActor in reportStatus = s }
+                }
+                await MainActor.run {
+                    reportWorking = false
+                    reportFiles = urls
+                    if !urls.isEmpty { sharingReport = true }
+                }
+            } catch {
+                let message = error.localizedDescription
+                await MainActor.run {
+                    reportWorking = false
+                    reportError = message
+                }
             }
         }
     }
