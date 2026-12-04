@@ -105,7 +105,7 @@ struct SettingsView: View {
                     Text("Scanvas has no account, no analytics and no tracking. A scan leaves this device only when you send it to your own computer or share it.")
                 }
                 Section("About") {
-                    LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
+                    LabeledContent("Version", value: Self.versionText)
                     Text("Scanvas is free: unlimited scans and every export format, with no account and no subscription. Scans stay on your device.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
@@ -117,5 +117,13 @@ struct SettingsView: View {
         // Plan H3.
         .sheet(isPresented: $showGuide) { WelcomeGuideView() }
         .sheet(isPresented: $showPrivacy) { PrivacyPolicyView() }
+    }
+
+    /// Plan H4: "1.1.0 (42)": the marketing version from project.yml and the build number (TestFlight's run number).
+    static var versionText: String {
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "?"
+        let build = info?["CFBundleVersion"] as? String ?? "?"
+        return "\(version) (\(build))"
     }
 }
