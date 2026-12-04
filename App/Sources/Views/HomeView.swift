@@ -98,7 +98,7 @@ struct HomeView: View {
         } message: { Text(unsupported ?? "") }
         .alert("The last scan didn't finish processing", isPresented: Binding(get: { unfinished != nil }, set: { if !$0 { unfinished = nil; ProcessingMonitor.end() } })) {
             Button("OK", role: .cancel) {}
-        } message: { Text("The app closed while: \(unfinished ?? "")") }
+        } message: { Text("The app closed while: \(unfinished ?? "")\n\nA Space scan can be continued from its page.") }
     }
 
     // MARK: Library (plan E1)

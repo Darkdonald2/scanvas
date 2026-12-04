@@ -19,6 +19,10 @@ struct MeshScanView: View {
     @AppStorage("captureWarnings") private var captureWarnings = true
     @AppStorage("coverageView") private var coverageView = true
     @AppStorage("fillHoles") private var fillHoles = true
+    @AppStorage("resumableProcessing") private var resumableProcessing = true
+    /// Plan E2: processing runs in the shared center, so it carries on (and can be continued) if this screen goes.
+    @ObservedObject private var center = ProcessingCenter.shared
+    @Environment(\.scenePhase) private var scenePhase
     /// The eye button: coverage colours on or off for this scan (plan A4).
     @State private var coverageOn = true
     @State private var showLegend = false
@@ -45,7 +49,7 @@ struct MeshScanView: View {
 
             VStack(spacing: 10) {
                 HStack {
-                    Button("Cancel") { scanner.stop(); try? FileManager.default.removeItem(at: ProjectStore.folder(for: project.id)); dismiss() }
+                    Button("Cancel") { cancelTapped() }
                         .buttonStyle(.bordered).tint(.white)
                     if scanner.coverageOverlay != nil && !saving {
                         Button { toggleCoverage() } label: {
@@ -102,11 +106,12 @@ struct MeshScanView: View {
             if saving {
                 VStack(spacing: 12) {
                     Text("Processing scan").font(.headline)
-                    ProgressView(value: progress).frame(width: 220)
-                    Text(status).font(.callout).multilineTextAlignment(.center)
-                    Text("Keep the app open.").font(.caption).foregroundStyle(.secondary)
+                    ProgressView(value: center.activity[project.id]?.progress ?? progress).frame(width: 220)
+                    Text(center.activity[project.id]?.status ?? status).font(.callout).multilineTextAlignment(.center)
+                    Text(leaveNote).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 }
-                .padding(24).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+                .padding(24).frame(maxWidth: 340)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
             }
         }
         .onAppear {
@@ -151,9 +156,23 @@ struct MeshScanView: View {
                              onKeepScanning: { finishAfterSheet = false; showFinishCheck = false },
                              onFinish: { finishAfterSheet = true; showFinishCheck = false })
         }
+        .onChange(of: center.outcomes[project.id]) { _, outcome in processingEnded(outcome) }
+        .onChange(of: scenePhase) { _, phase in
+            // Back in front after processing stopped in the background: carry on from the last finished step.
+            if phase == .active { continueIfStopped() }
+        }
         .alert("Could not save", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(errorMessage ?? "") }
+    }
+
+    private func cancelTapped() {
+        scanner.stop()
+        center.requestStop(project.id)
+        try? FileManager.default.removeItem(at: ProjectStore.folder(for: project.id))
+        // Processing may already have listed the scan (plan E2).
+        if saving { store.reload() }
+        dismiss()
     }
 
     private func toggleCoverage() {
@@ -279,44 +298,46 @@ struct MeshScanView: View {
             return
         }
         scanner.stop()
-        let project = self.project
-        let colour = captureColour
-        let smooth = smoothMesh
-        let fill = fillHoles
-        let scanner = self.scanner
-        Task.detached(priority: .userInitiated) {
-            let folder = ProjectStore.folder(for: project.id)
-            func report(_ text: String, _ value: Double) {
-                Task { @MainActor in status = text; progress = value }
-            }
-            if let raw = scanner.raw {
-                report("Saving raw capture…", 0.005)
-                raw.finish(anchors: scanner.anchorTransforms(), poseAnchors: scanner.poseAnchorTransforms(), mesh: collected, kind: "space")
-            }
-            do {
-                let (mesh, thumbScene) = try SpaceProcessing.process(collected, scanner: scanner, folder: folder,
-                                                                     smooth: smooth, colour: colour, fillHoles: fill,
-                                                                     report: report)
-                if let thumb = SceneExport.thumbnail(of: thumbScene) {
-                    try? thumb.write(to: folder.appendingPathComponent(ProjectFile.thumbnail))
-                }
-                let b = mesh.bounds
-                let size = b.max - b.min
-                var saved = project
-                let units = UnitSystem.current
-                saved.summary = "\(mesh.triangleCount.formatted()) triangles · \(units.length(size.x)) × \(units.length(size.z))"
-                await MainActor.run {
-                    store.save(saved)
-                    saving = false
-                    onSaved(saved)
-                    dismiss()
-                }
-            } catch {
-                await MainActor.run {
-                    saving = false
-                    errorMessage = error.localizedDescription
-                }
-            }
+        // Plan E2: asked once, the first time a Space scan is finished, so "<scan> is ready" can be shown later.
+        Notifier.askOnce()
+        status = "Processing…"
+        center.finishSpaceScan(project, collected: collected, scanner: scanner,
+                               smooth: smoothMesh, colour: captureColour, fillHoles: fillHoles)
+    }
+
+    // MARK: Processing (plan E2)
+
+    private var leaveNote: String {
+        if center.outcomes[project.id] == .stopped {
+            return "Paused while Scanvas was in the background. It continues when the app is open."
+        }
+        guard resumableProcessing else { return "Keep the app open." }
+        return "You can leave the app. Processing continues if iOS allows it; otherwise it resumes when you open the scan."
+    }
+
+    /// Main thread.
+    private func processingEnded(_ outcome: ProcessingCenter.Outcome?) {
+        guard saving, let outcome else { return }
+        switch outcome {
+        case .done:
+            store.reload()
+            let saved = store.project(project.id) ?? project
+            saving = false
+            onSaved(saved)
+            dismiss()
+        case .failed(let message):
+            saving = false
+            errorMessage = message
+        case .stopped:
+            continueIfStopped()
+        }
+    }
+
+    private func continueIfStopped() {
+        guard saving, scenePhase == .active, center.outcomes[project.id] == .stopped, !center.isRunning(project.id) else { return }
+        if !center.resume(project.id) {
+            saving = false
+            errorMessage = "Processing stopped and could not be continued. Open the scan from the home screen to see why."
         }
     }
 }

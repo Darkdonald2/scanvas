@@ -92,8 +92,11 @@ struct Keyframe {
 
     /// Photos are full camera resolution unless turned off in Settings (1600×1200 then).
     static var fullResolution: Bool { UserDefaults.standard.object(forKey: "fullResPhotos") as? Bool ?? true }
-    static var photoWidth: Int { fullResolution ? 1920 : 1600 }
-    static var photoHeight: Int { fullResolution ? 1440 : 1200 }
+    static var photoWidth: Int { widthOfPhoto(full: fullResolution) }
+    static var photoHeight: Int { heightOfPhoto(full: fullResolution) }
+    /// Photo size for a given full-resolution setting (plan E2: a resumed run uses the setting the scan was taken with).
+    static func widthOfPhoto(full: Bool) -> Int { full ? 1920 : 1600 }
+    static func heightOfPhoto(full: Bool) -> Int { full ? 1440 : 1200 }
     static func photoName(_ n: Int) -> String { "photo_\(n).jpg" }
 }
 
@@ -867,6 +870,14 @@ final class MeshScanner: NSObject, ObservableObject, ARSessionDelegate {
         return ciContext.createCGImage(scaled, from: CGRect(x: 0, y: 0, width: Keyframe.photoWidth, height: Keyframe.photoHeight))
     }
 
+    /// Plan E2: waits for pending photo writes and returns every keyframe, drift-corrected. After `stop()` the
+    /// mesh anchors no longer change, so this is the same list `correctedKeyframes()` and `photoKeyframes()` give
+    /// later; processing takes it once, at Finish, and no longer needs the scanner afterwards.
+    func finishedKeyframes() -> [Keyframe] {
+        photoQueue.sync {}
+        return correctedKeyframes()
+    }
+
     /// Waits for pending photo writes and returns the keyframes that have photos, drift-corrected.
     func photoKeyframes() -> [Keyframe] {
         photoQueue.sync {}
@@ -1061,7 +1072,11 @@ final class MeshScanner: NSObject, ObservableObject, ARSessionDelegate {
 
     /// Colours each vertex from the keyframes that saw it best (visible in depth, facing the camera, closest).
     func colourize(_ mesh: inout MeshData, progress: (Double) -> Void) {
-        let frames = correctedKeyframes()
+        Self.colourize(&mesh, frames: correctedKeyframes(), progress: progress)
+    }
+
+    /// The same, from keyframes taken earlier (plan E2: processing no longer reads them from the scanner).
+    static func colourize(_ mesh: inout MeshData, frames: [Keyframe], progress: (Double) -> Void) {
         guard !frames.isEmpty else { return }
         let w = Keyframe.width, h = Keyframe.height
         var colors = [SIMD3<UInt8>](repeating: SIMD3(170, 170, 170), count: mesh.vertexCount)

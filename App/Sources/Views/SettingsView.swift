@@ -15,6 +15,7 @@ struct SettingsView: View {
     @AppStorage("refineCameras") private var refineCameras = true
     @AppStorage("compactTextures") private var compactTextures = true
     @AppStorage("fullResPhotos") private var fullResPhotos = true
+    @AppStorage("resumableProcessing") private var resumableProcessing = true
     @AppStorage("rawCapture") private var rawCapture = false
     @AppStorage("raw4K") private var raw4K = false
     @AppStorage(Tour.pathLinksKey) private var tourPathLinks = true
@@ -82,8 +83,9 @@ struct SettingsView: View {
                     Toggle("Full-resolution photos", isOn: $fullResPhotos)
                     Toggle("Refine camera positions", isOn: $refineCameras)
                     Toggle("Clean mesh (remove floating bits)", isOn: $cleanMesh)
+                    Toggle("Resume after leaving the app", isOn: $resumableProcessing)
                 } header: { Text("Processing (testing)") } footer: {
-                    Text("New processing steps you can switch on and off to compare. Each scan's ⋯ menu shows which ones it was made with.")
+                    Text("New processing steps you can switch on and off to compare. Each scan's ⋯ menu shows which ones it was made with. Resume after leaving the app: when a Space scan is finished, its data is saved first (a few seconds, and up to about 200 MB until processing is done), so processing can pick up from the last finished step if the app is closed. Processing continues if iOS allows it; otherwise it resumes when you open the scan. Off: keep the app open while processing, as before.")
                 }
                 Section("About") {
                     LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")

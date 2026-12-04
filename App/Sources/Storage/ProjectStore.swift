@@ -10,7 +10,34 @@ final class ProjectStore: ObservableObject {
     nonisolated static var scansRoot: URL { documents.appendingPathComponent("Scans", isDirectory: true) }
     nonisolated static var exportsRoot: URL { documents.appendingPathComponent("Exports", isDirectory: true) }
 
-    init() { reload() }
+    /// Posted (any thread) when project files were changed outside the store, e.g. by background processing
+    /// (plan E2). The store reloads its list on the main queue.
+    nonisolated static let changed = Notification.Name("ScanvasProjectsChanged")
+    private var observer: NSObjectProtocol?
+
+    init() {
+        reload()
+        observer = NotificationCenter.default.addObserver(forName: Self.changed, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.reload() }
+        }
+    }
+
+    /// project.json of a scan, read straight from disk. Any thread.
+    nonisolated static func readInfo(_ id: UUID) -> ScanProject? {
+        let url = folder(for: id).appendingPathComponent(ProjectFile.info)
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(ScanProject.self, from: data)
+    }
+
+    /// Writes project.json into the scan's existing folder (never creates it, so a scan deleted meanwhile stays
+    /// deleted) and tells the store to reload. Any thread.
+    nonisolated static func writeInfo(_ project: ScanProject) throws {
+        let dir = folder(for: project.id)
+        guard FileManager.default.fileExists(atPath: dir.path) else { throw CocoaError(.fileNoSuchFile) }
+        let data = try JSONEncoder().encode(project)
+        try data.write(to: dir.appendingPathComponent(ProjectFile.info), options: .atomic)
+        NotificationCenter.default.post(name: changed, object: nil)
+    }
 
     func folder(for project: ScanProject) -> URL { Self.folder(for: project.id) }
 
@@ -111,6 +138,8 @@ final class ProjectStore: ObservableObject {
     }
 
     func delete(_ project: ScanProject) {
+        // Plan E2: a run still processing this scan stops at its next step (its files are gone).
+        ProcessingCenter.shared.requestStop(project.id)
         try? FileManager.default.removeItem(at: folder(for: project))
         reload()
     }
