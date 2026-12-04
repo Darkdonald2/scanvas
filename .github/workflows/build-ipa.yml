@@ -106,6 +106,12 @@ jobs:
         run: |
           unzip -l Scanvas.ipa | grep -q "Payload/Scanvas.app/TourViewer.html"
           test "$(unzip -p Scanvas.ipa Payload/Scanvas.app/TourViewer.html | grep -c 'TOUR_DATA\*/null')" -eq 1
+      # The privacy policy (plan H3) is shown in the app from a bundled copy; it must match docs/privacy.html, the
+      # copy GitHub Pages publishes.
+      - name: Check the privacy policy is bundled and matches docs/
+        run: |
+          cmp App/Resources/privacy.html docs/privacy.html
+          unzip -p Scanvas.ipa Payload/Scanvas.app/privacy.html | cmp - docs/privacy.html
       - name: Report compile errors
         if: failure()
         run: grep -E "error:" build/xcodebuild.log | sort -u | head -50 | sed 's/^/::error::/' || true
