@@ -68,4 +68,6 @@ enum ProjectFile {
     static let tourStops = "Stops"          // one folder per tour stop: its photos, shots.json and pano.jpg
     static let panoShots = "PanoShots"      // the 360 capture's photos and shots.json, kept for stitching again
     static let measurements = "measurements.json" // [SavedMeasurement] made in the 3D viewer (model coordinates)
+    static let pinnedNotes = "notes.json"   // [PinnedNote] pinned in the 3D viewer (model coordinates), plan F1
+    static let notePhotos = "Notes"         // the pinned notes' photos, <note id>.jpg, at most 2048 px
 }

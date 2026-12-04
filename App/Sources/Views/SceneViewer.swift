@@ -33,6 +33,34 @@ enum MeasureEvent {
     case heightFromPlan(floor: SIMD3<Float>, ceiling: SIMD3<Float>)
 }
 
+/// A pinned note's marker in the viewer (plan F1). Position and normal are in the model's stored coordinates.
+struct NotePin: Equatable {
+    var id: UUID
+    var position: SIMD3<Float>
+    var number: Int
+    var colour: SIMD3<Float>
+    var highlighted = false
+}
+
+/// Asks the viewer to turn the camera toward a pinned note; a new `token` repeats the request.
+struct NoteFocus: Equatable {
+    var point: SIMD3<Float>
+    var normal: SIMD3<Float>
+    var token: Int
+}
+
+/// Everything the viewer needs for pinned notes, in one value so `SceneViewer`'s list of inputs stays short.
+struct NoteLayer {
+    var pins: [NotePin] = []
+    /// "Add note" mode: a tap on the model calls `onAdd` instead of measuring.
+    var adding = false
+    var focus: NoteFocus? = nil
+    /// Point and surface normal (turned toward the camera) in model coordinates. Main thread.
+    var onAdd: ((SIMD3<Float>, SIMD3<Float>) -> Void)? = nil
+    /// A pin was tapped. Main thread.
+    var onOpen: ((UUID) -> Void)? = nil
+}
+
 /// 3D viewer. Outside: orbit around a dollhouse view (walls nearest you are see-through).
 /// Inside: stand in the space, drag to look around, use the joystick to walk. Tap-to-measure works in both:
 /// two taps measure a distance, or (height mode) one tap measures floor to ceiling straight through that point.
@@ -59,6 +87,8 @@ struct SceneViewer: UIViewRepresentable {
     /// Room scans: the room plan's ceiling height. Room models have no ceiling surface, so height mode reports
     /// floor (model Y = 0, the plan's floor) to this height at the tapped point instead of casting rays.
     var planCeiling: Float? = nil
+    /// Pinned notes (plan F1): pins to draw, "Add note" mode and callbacks. Nil: no notes in this viewer.
+    var notes: NoteLayer? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -79,6 +109,7 @@ struct SceneViewer: UIViewRepresentable {
         view.addGestureRecognizer(c.zoom)
         c.apply(mode)
         c.drawOverlays()
+        c.drawPins()
         return view
     }
 
@@ -98,6 +129,8 @@ struct SceneViewer: UIViewRepresentable {
         if !measuring || old.heightMode != heightMode { c.reset() }
         if sceneChanged || old.overlays != overlays { c.drawOverlays() }
         if let f = focus, f != old.focus { c.focus(on: f) }
+        if sceneChanged || old.notes?.pins != notes?.pins { c.drawPins() }
+        if let f = notes?.focus, f != old.notes?.focus { c.focus(onPin: f) }
     }
 
     final class Coordinator: NSObject, SCNSceneRendererDelegate {
@@ -112,6 +145,8 @@ struct SceneViewer: UIViewRepresentable {
         private let markers = SCNNode()
         /// Saved measurements (lines, dots and labels).
         private let saved = SCNNode()
+        /// Pinned notes; each child is one pin named with the note's id.
+        private let pins = SCNNode()
         /// Category of everything the viewer draws itself, so taps and rays pass through it.
         static let overlayMask = 1 << 20
 
@@ -129,7 +164,7 @@ struct SceneViewer: UIViewRepresentable {
         private var bounds: (SIMD3<Float>, SIMD3<Float>) {
             guard let scene = view?.scene else { return (.zero, .zero) }
             var lo = SIMD3<Float>(repeating: .greatestFiniteMagnitude), hi = -lo
-            for child in scene.rootNode.childNodes where child !== camera && child !== markers && child !== saved {
+            for child in scene.rootNode.childNodes where child !== camera && child !== markers && child !== saved && child !== pins {
                 let (a, b) = child.boundingBox
                 if a.x > b.x { continue }
                 let p = child.simdConvertPosition(SIMD3(a.x, a.y, a.z), to: nil), q = child.simdConvertPosition(SIMD3(b.x, b.y, b.z), to: nil)
@@ -230,7 +265,7 @@ struct SceneViewer: UIViewRepresentable {
         private func isOverlay(_ node: SCNNode) -> Bool {
             var n: SCNNode? = node
             while let cur = n {
-                if cur === markers || cur === saved { return true }
+                if cur === markers || cur === saved || cur === pins { return true }
                 n = cur.parent
             }
             return false
@@ -247,10 +282,26 @@ struct SceneViewer: UIViewRepresentable {
         }
 
         @objc func tapped(_ g: UITapGestureRecognizer) {
-            guard parent.measuring, let view, let scene = view.scene else { return }
+            guard let view, let scene = view.scene else { return }
+            let location = g.location(in: view)
+            // One router for every tap: a pin opens its note; otherwise "Add note" mode places a new note; otherwise
+            // the measuring tool measures; otherwise nothing. Pins are checked first with a hit test that sees only
+            // them. While measuring, only a direct hit on a pin counts (the "nearest pin within 24 points" help is
+            // left out so it can't swallow measuring taps right beside a pin).
+            if let layer = parent.notes {
+                if let id = pin(at: location, in: view, nearby: !parent.measuring) {
+                    layer.onOpen?(id)
+                    return
+                }
+                if layer.adding && !parent.measuring {
+                    addNote(at: location, in: view, scene: scene)
+                    return
+                }
+            }
+            guard parent.measuring else { return }
             let options: [SCNHitTestOption: Any] = [.searchMode: SCNHitTestSearchMode.closest.rawValue,
                                                     .categoryBitMask: ~Self.overlayMask]
-            let hits = view.hitTest(g.location(in: view), options: options)
+            let hits = view.hitTest(location, options: options)
             guard let hit = hits.first(where: { !isOverlay($0.node) }) else { return }
             let m = modelPoint(hit.worldCoordinates, in: scene)
             if parent.heightMode {
@@ -273,6 +324,176 @@ struct SceneViewer: UIViewRepresentable {
                 parent.onMeasure(nil)
                 parent.onEvent?(.firstPoint)
             }
+        }
+
+        // MARK: Pinned notes
+
+        /// The note whose pin is at `location`: first a hit test that sees only the pins, then (small pins far away
+        /// are hard to hit, so only when `nearby` is true) the pin drawn nearest to the tap within 24 points.
+        private func pin(at location: CGPoint, in view: SCNView, nearby: Bool) -> UUID? {
+            guard pins.parent != nil, !pins.childNodes.isEmpty else { return nil }
+            let options: [SCNHitTestOption: Any] = [.searchMode: SCNHitTestSearchMode.all.rawValue,
+                                                    .categoryBitMask: Self.overlayMask,
+                                                    .ignoreHiddenNodes: true]
+            for hit in view.hitTest(location, options: options) {
+                if let id = pinID(of: hit.node) { return id }
+            }
+            guard nearby else { return nil }
+            var best: UUID?
+            var bestDistance: CGFloat = 24
+            for node in pins.childNodes {
+                guard let name = node.name, let id = UUID(uuidString: name) else { continue }
+                let s = view.projectPoint(node.presentation.worldPosition)
+                if s.z < 0 || s.z > 1 { continue }
+                let dx = CGFloat(s.x) - location.x
+                let dy = CGFloat(s.y) - location.y
+                let d = (dx * dx + dy * dy).squareRoot()
+                if d < bestDistance {
+                    bestDistance = d
+                    best = id
+                }
+            }
+            return best
+        }
+
+        /// The note id of a pin node or of one of its parts.
+        private func pinID(of node: SCNNode) -> UUID? {
+            var n: SCNNode? = node
+            while let cur = n {
+                if cur.parent === pins, let name = cur.name { return UUID(uuidString: name) }
+                n = cur.parent
+            }
+            return nil
+        }
+
+        /// "Add note" mode: reports the tapped model point and its surface normal, turned toward the camera.
+        private func addNote(at location: CGPoint, in view: SCNView, scene: SCNScene) {
+            let options: [SCNHitTestOption: Any] = [.searchMode: SCNHitTestSearchMode.closest.rawValue,
+                                                    .categoryBitMask: ~Self.overlayMask]
+            let hits = view.hitTest(location, options: options)
+            guard let hit = hits.first(where: { !isOverlay($0.node) }) else { return }
+            let m = modelPoint(hit.worldCoordinates, in: scene)
+            let wn = hit.worldNormal
+            let worldNormal = SIMD3<Float>(wn.x, wn.y, wn.z)
+            var n: SIMD3<Float> = scene.rootNode.simdConvertVector(worldNormal, from: nil)
+            let eyeNode = view.pointOfView ?? camera
+            let eye: SIMD3<Float> = scene.rootNode.simdConvertPosition(eyeNode.presentation.simdWorldPosition, from: nil)
+            let toEye: SIMD3<Float> = eye - m
+            if simd_dot(n, toEye) < 0 { n = -n }
+            let len = simd_length(n)
+            n = len > 1e-5 ? n / len : .zero
+            parent.notes?.onAdd?(m, n)
+        }
+
+        /// Redraws the pins (`parent.notes`). Main thread.
+        func drawPins() {
+            pins.childNodes.forEach { $0.removeFromParentNode() }
+            guard let scene = view?.scene, let list = parent.notes?.pins, !list.isEmpty else {
+                pins.removeFromParentNode()
+                return
+            }
+            if pins.parent !== scene.rootNode {
+                pins.removeFromParentNode()
+                scene.rootNode.addChildNode(pins)
+            }
+            let diameter: Float = markerSize() * 4.5
+            for p in list {
+                pins.addChildNode(pinNode(p, diameter: diameter))
+            }
+        }
+
+        /// A round badge with the note's number, coloured by severity, always facing the camera and drawn over
+        /// the model. Everything is in `overlayMask`, so model taps and rays pass through it.
+        private func pinNode(_ p: NotePin, diameter: Float) -> SCNNode {
+            let node = SCNNode()
+            node.name = p.id.uuidString
+            node.simdPosition = p.position
+            node.categoryBitMask = Self.overlayMask
+            node.constraints = [SCNBillboardConstraint()]
+            let colour = UIColor(red: CGFloat(p.colour.x), green: CGFloat(p.colour.y), blue: CGFloat(p.colour.z), alpha: 1)
+
+            if p.highlighted {
+                let ringSize = CGFloat(diameter * 1.35)
+                let ring = SCNPlane(width: ringSize, height: ringSize)
+                ring.cornerRadius = ringSize / 2
+                ring.materials = [overlayMaterial(.white)]
+                let ringNode = SCNNode(geometry: ring)
+                ringNode.renderingOrder = 102
+                ringNode.categoryBitMask = Self.overlayMask
+                node.addChildNode(ringNode)
+            }
+
+            let size = CGFloat(diameter)
+            let disc = SCNPlane(width: size, height: size)
+            disc.cornerRadius = size / 2
+            disc.materials = [overlayMaterial(colour)]
+            let discNode = SCNNode(geometry: disc)
+            discNode.renderingOrder = 103
+            discNode.categoryBitMask = Self.overlayMask
+            node.addChildNode(discNode)
+
+            let t = SCNText(string: String(p.number), extrusionDepth: 0)
+            t.font = UIFont.systemFont(ofSize: 10, weight: .bold)
+            t.flatness = 0.3
+            t.materials = [overlayMaterial(.white)]
+            let textNode = SCNNode(geometry: t)
+            let (lo, hi) = t.boundingBox
+            let cx = (lo.x + hi.x) / 2
+            let cy = (lo.y + hi.y) / 2
+            textNode.pivot = SCNMatrix4MakeTranslation(cx, cy, 0)
+            let textHeight = max(hi.y - lo.y, 1)
+            let textWidth = max(hi.x - lo.x, 1)
+            let fit: Float = min(diameter * 0.55 / textHeight, diameter * 0.7 / textWidth)
+            textNode.simdScale = SIMD3<Float>(repeating: fit)
+            textNode.renderingOrder = 104
+            textNode.categoryBitMask = Self.overlayMask
+            node.addChildNode(textNode)
+            return node
+        }
+
+        private func overlayMaterial(_ colour: UIColor) -> SCNMaterial {
+            let mat = SCNMaterial()
+            mat.diffuse.contents = colour
+            mat.lightingModel = .constant
+            mat.isDoubleSided = true
+            mat.readsFromDepthBuffer = false
+            mat.writesToDepthBuffer = false
+            return mat
+        }
+
+        /// Turns the camera toward a pinned note (inside: look at it from where you stand; outside: look at it
+        /// along its surface normal from about 1.2 m, orbiting around it).
+        func focus(onPin f: NoteFocus) {
+            guard let view else { return }
+            if parent.mode == .inside {
+                turnToward(f.point)
+                return
+            }
+            var dir: SIMD3<Float> = f.normal
+            if simd_length(dir) < 1e-3 {
+                let pov = view.pointOfView ?? camera
+                dir = pov.presentation.simdWorldPosition - f.point
+            }
+            if simd_length(dir) < 1e-3 { dir = SIMD3<Float>(1, 1, 1) }
+            dir = simd_normalize(dir)
+            // Looking straight up or down makes the default "up" direction undefined: tilt a little.
+            if abs(dir.y) > 0.95 {
+                dir = simd_normalize(SIMD3<Float>(dir.x + 0.3, dir.y, dir.z + 0.3))
+            }
+            camera.simdPosition = f.point + dir * 1.2
+            camera.simdLook(at: f.point)
+            view.defaultCameraController.target = SCNVector3(f.point.x, f.point.y, f.point.z)
+            view.pointOfView = camera
+        }
+
+        /// Inside view: turns (does not move) the camera to look at `p`.
+        private func turnToward(_ p: SIMD3<Float>) {
+            let d: SIMD3<Float> = p - camera.simdPosition
+            let flat = sqrt(d.x * d.x + d.z * d.z)
+            if flat < 1e-4 && abs(d.y) < 1e-4 { return }
+            yaw = atan2(-d.x, -d.z)
+            pitch = max(-1.4, min(1.4, atan2(d.y, flat)))
+            updateOrientation()
         }
 
         // MARK: Height

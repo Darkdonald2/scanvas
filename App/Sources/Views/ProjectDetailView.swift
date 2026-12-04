@@ -24,6 +24,7 @@ struct ProjectDetailView: View {
     @State private var lift: Float = 0
     @State private var resetToken = 0
     @StateObject private var measure = MeasureSession()
+    @StateObject private var notes = NoteSession()
     @State private var showExport = false
     @State private var showRawTransfer = false
     @State private var renaming = false
@@ -70,7 +71,8 @@ struct ProjectDetailView: View {
                                 poseRequest: viewPoseRequest,
                                 onMeasure: { _ in }, heightMode: measure.heightMode, overlays: measure.overlays(units),
                                 focus: measure.focus, onEvent: { measure.handle($0) },
-                                planCeiling: project.kind == .room ? plan?.ceilingHeight : nil)
+                                planCeiling: project.kind == .room ? plan?.ceilingHeight : nil,
+                                notes: notes.layer())
                     modelOverlay
                 } else if tab == .plan {
                     FloorPlanView(drawing: PlanDrawing(plan: project.kind == .room ? plan : nil, section: section, title: current.name, units: units))
@@ -101,6 +103,12 @@ struct ProjectDetailView: View {
                             processingInfo = (try? String(contentsOf: store.url("processing.txt", in: current), encoding: .utf8)) ?? ""
                         } label: { Label("Processing details", systemImage: "info.circle") }
                     }
+                    // Plan F1/F2: the notes list (and its inspection report) lives here, so the viewer's bottom bar
+                    // keeps only the tools used while looking at the model.
+                    Button { notes.showList = true } label: {
+                        Label(notes.notes.isEmpty ? "Notes" : "Notes (\(notes.notes.count))", systemImage: "note.text")
+                    }
+                    .disabled(loading)
                     if project.kind == .room || project.kind == .space {
                         Button { showVideo = true } label: { Label("Fly-through video", systemImage: "film") }
                     }
@@ -117,6 +125,16 @@ struct ProjectDetailView: View {
         .sheet(isPresented: $measure.showList) {
             MeasurementsSheet(session: measure, units: units).presentationDetents([.medium, .large])
         }
+        .sheet(isPresented: $notes.showList) {
+            NotesListSheet(session: notes, project: current, units: units).presentationDetents([.medium, .large])
+        }
+        .sheet(item: $notes.editing) { draft in
+            NoteEditorSheet(session: notes, draft: draft)
+        }
+        .alert("Notes", isPresented: Binding(get: { notes.errorMessage != nil }, set: { if !$0 { notes.errorMessage = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(notes.errorMessage ?? "") }
+        .onChange(of: measure.measuring) { _, on in if on { notes.setAdding(false) } }
         .sheet(isPresented: $showExport) {
             ExportView(project: current, sectionHeight: Float(sectionHeight)).environmentObject(store)
         }
@@ -260,6 +278,9 @@ struct ProjectDetailView: View {
             if measure.measuring {
                 MeasureStatusBar(session: measure, units: units)
             }
+            if notes.adding {
+                NoteAddBar(session: notes)
+            }
             HStack {
                 if project.kind != .object {
                     Picker("Shading", selection: $shading) {
@@ -268,6 +289,7 @@ struct ProjectDetailView: View {
                     .pickerStyle(.segmented).frame(maxWidth: 260)
                 }
                 Spacer()
+                NoteButtons(session: notes, measure: measure, showsList: false)
                 MeasureButtons(session: measure)
             }
         }
@@ -341,6 +363,7 @@ struct ProjectDetailView: View {
         if project.kind == .space, let m = result.1 { floorY = m.floorHeight }
         if project.kind == .object { viewMode = .outside }
         measure.load(from: folder.appendingPathComponent(ProjectFile.measurements))
+        notes.load(folder: folder)
         rebuildScene()
         loading = false
         computeQuantities()
