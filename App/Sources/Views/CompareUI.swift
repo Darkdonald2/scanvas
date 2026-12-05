@@ -6,8 +6,8 @@ import SceneKit
 // only a small compare-<first scan id>.json is saved in the second scan's folder so reopening skips the search.
 
 enum CompareText {
-    static let explanation = "Shows where the second scan's surfaces differ from the first by more than a few centimetres. LiDAR accuracy is about 1 to 2 cm, so small differences are not meaningful."
-    static let handHint = "Pick points you can find again exactly: corners of the room, of doors, windows or furniture. Spread them out."
+    static let explanation = String(localized: "Shows where the second scan's surfaces differ from the first by more than a few centimetres. LiDAR accuracy is about 1 to 2 cm, so small differences are not meaningful.")
+    static let handHint = String(localized: "Pick points you can find again exactly: corners of the room, of doors, windows or furniture. Spread them out.")
 }
 
 /// ⋯ menu hookup on a Space scan's page: the picker sheet, then the compare screen.
@@ -61,7 +61,7 @@ struct ComparePickerSheet: View {
                 } header: {
                     Text("First scan (the reference)")
                 } footer: {
-                    Text("\u{201C}\(current.name)\u{201D} is coloured where it differs from the scan you pick. " + CompareText.explanation)
+                    Text("\u{201C}\(current.name)\u{201D} is coloured where it differs from the scan you pick. \(CompareText.explanation)")
                 }
             }
             .overlay {
@@ -121,7 +121,7 @@ final class CompareModel: ObservableObject {
     }
 
     @Published private(set) var phase: Phase = .working
-    @Published private(set) var status = "Loading the scans"
+    @Published private(set) var status = String(localized: "Loading the scans")
     @Published private(set) var progress: Double = 0
     @Published private(set) var result: AlignmentResult?
     @Published private(set) var changes: ChangeMap?
@@ -194,16 +194,16 @@ final class CompareModel: ObservableObject {
         let urlB = ProjectStore.folder(for: second.id).appendingPathComponent(ProjectFile.mesh)
         let saved = SavedComparison.load(savedURL)?.matrix
         set(phase: .working)
-        set(status: "Loading the scans")
+        set(status: String(localized: "Loading the scans"))
         Task.detached(priority: .userInitiated) { [weak self] in
             guard let a = try? MeshData(contentsOf: urlA), let b = try? MeshData(contentsOf: urlB) else {
-                await self?.fail(token, "One of the scans could not be read.")
+                await self?.fail(token, String(localized: "One of the scans could not be read."))
                 return
             }
-            self?.report(token, 0.05, "Preparing")
+            self?.report(token, 0.05, String(localized: "Preparing"))
             guard let cmp = ScanComparison(positionsA: a.positions, indicesA: a.indices,
                                            positionsB: b.positions, indicesB: b.indices) else {
-                await self?.fail(token, "One of the scans has too little surface to compare.")
+                await self?.fail(token, String(localized: "One of the scans has too little surface to compare."))
                 return
             }
             // The viewer keeps large scans smooth the same way the scan page does.
@@ -213,7 +213,7 @@ final class CompareModel: ObservableObject {
             let floorB = shownB.floorHeight
             var result: AlignmentResult?
             if let saved {
-                self?.report(token, 0.2, "Using the saved alignment")
+                self?.report(token, 0.2, String(localized: "Using the saved alignment"))
                 let r = cmp.alignFrom(saved, method: .saved)
                 if r.verdict == .good { result = r }
             }
@@ -256,12 +256,12 @@ final class CompareModel: ObservableObject {
         job += 1
         let token = job
         set(phase: .working)
-        set(status: "Measuring differences")
+        set(status: String(localized: "Measuring differences"))
         let saveURL = savedURL
         let firstID = first.id
         Task.detached(priority: .userInitiated) { [weak self] in
             let map = cmp.changes(positionsB: b.positions, indicesB: b.indices, transform: r.transform) { value in
-                self?.report(token, 0.7 + 0.25 * value, "Measuring differences")
+                self?.report(token, 0.7 + 0.25 * value, String(localized: "Measuring differences"))
             }
             if r.verdict == .good {
                 let record = SavedComparison(otherID: firstID, result: r, changes: map)
@@ -349,7 +349,7 @@ final class CompareModel: ObservableObject {
         let token = job
         let pa = pointsFirst, pb = pointsSecond
         set(phase: .working)
-        set(status: "Lining up from your points")
+        set(status: String(localized: "Lining up from your points"))
         set(progress: 0.3)
         Task.detached(priority: .userInitiated) { [weak self] in
             let r = cmp.alignManually(pointsA: pa, pointsB: pb)
@@ -373,7 +373,7 @@ final class CompareModel: ObservableObject {
         job += 1
         let token = job
         set(phase: .working)
-        set(status: "Lining up")
+        set(status: String(localized: "Lining up"))
         try? FileManager.default.removeItem(at: savedURL)
         Task.detached(priority: .userInitiated) { [weak self] in
             let r = cmp.alignAutomatically { value, text in self?.report(token, 0.7 * value, text) }
@@ -486,15 +486,15 @@ struct CompareView: View {
         let tint: Color = r.verdict == .good ? .green : (r.verdict == .uncertain ? .orange : .red)
         let title: String
         switch r.verdict {
-        case .good: title = "Lined up"
-        case .uncertain: title = "Lined up, but not certain"
-        case .failed: title = "Could not line up"
+        case .good: title = String(localized: "Lined up")
+        case .uncertain: title = String(localized: "Lined up, but not certain")
+        case .failed: title = String(localized: "Could not line up")
         }
         let how: String
         switch r.method {
-        case .automatic: how = "automatically"
-        case .manual: how = "from your points"
-        case .saved: how = "from the saved alignment"
+        case .automatic: how = String(localized: "automatically")
+        case .manual: how = String(localized: "from your points")
+        case .saved: how = String(localized: "from the saved alignment")
         }
         let pct2 = Int((r.fit.within2 * 100).rounded())
         let pct5 = Int((r.fit.within5 * 100).rounded())
@@ -520,7 +520,8 @@ struct CompareView: View {
 
     private var legend: some View {
         let areas = model.changes?.areas ?? [0, 0, 0, 0]
-        let labels = ["Under 2 cm", "2 to 5 cm", "Over 5 cm", "Not in the first scan"]
+        let labels: [String] = [String(localized: "Under 2 cm"), String(localized: "2 to 5 cm"), String(localized: "Over 5 cm"),
+                                String(localized: "Not in the first scan")]
         return HStack(spacing: 8) {
             ForEach(0..<4, id: \.self) { i in
                 let c = ChangeClass.allCases[i].rgb
@@ -575,7 +576,7 @@ struct CompareView: View {
                 Text(onFirst ? "Step 1 of 2: on the first scan (\u{201C}\(model.first.name)\u{201D}), tap 3 points."
                              : "Step 2 of 2: on the second scan (\u{201C}\(model.second.name)\u{201D}), tap the same 3 points in the same order.")
                     .font(.subheadline.weight(.semibold))
-                Text(onFirst ? CompareText.handHint : "Point 1 here is point 1 there, and so on. Drag to turn the model.")
+                Text(onFirst ? CompareText.handHint : String(localized: "Point 1 here is point 1 there, and so on. Drag to turn the model."))
                     .font(.caption).foregroundStyle(.secondary)
                 HStack(spacing: 10) {
                     ForEach(0..<3, id: \.self) { i in

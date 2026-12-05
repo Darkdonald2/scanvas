@@ -82,7 +82,7 @@ struct RawTransferView: View {
                                 .disabled(fetching)
                             } else if resultState == "processing" || resultState == "waiting" {
                                 ProgressView(value: resultProgress)
-                                Text(resultStep.isEmpty ? "Waiting to be processed…" : resultStep).font(.footnote)
+                                Text(resultStep.isEmpty ? String(localized: "Waiting to be processed…") : resultStep).font(.footnote)
                             } else if resultState == "failed" {
                                 Text("Studio couldn't process it: \(resultStep)").font(.footnote).foregroundStyle(.red)
                             } else if !resultState.isEmpty {
@@ -129,7 +129,7 @@ struct RawTransferView: View {
         .fileImporter(isPresented: $pickingFile, allowedContentTypes: [UTType(filenameExtension: "glb") ?? .data, .data]) { result in
             switch result {
             case .success(let url): importFile(url)
-            case .failure(let error): importError = "Couldn't open that file: \(error.localizedDescription)"
+            case .failure(let error): importError = String(localized: "Couldn't open that file: \(error.localizedDescription)")
             }
         }
         .task {
@@ -178,11 +178,11 @@ struct RawTransferView: View {
         req.setValue(link.code, forHTTPHeaderField: "X-Scanvas-Code")
         guard let (data, _) = try? await URLSession.shared.data(for: req),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            resultState = "Can't reach \(link.computer) right now. Keep Scanvas Studio open on the same Wi-Fi."
+            resultState = String(localized: "Can't reach \(link.computer) right now. Keep Scanvas Studio open on the same Wi-Fi.")
             return
         }
         let state = json["state"] as? String ?? ""
-        resultState = state == "unknown" ? "Studio no longer knows this scan (it was restarted). Import the model from Files instead." : state
+        resultState = state == "unknown" ? String(localized: "Studio no longer knows this scan (it was restarted). Import the model from Files instead.") : state
         resultStep = json["step"] as? String ?? ""
         resultProgress = json["progress"] as? Double ?? 0
     }
@@ -198,11 +198,11 @@ struct RawTransferView: View {
                 req.setValue(link.code, forHTTPHeaderField: "X-Scanvas-Code")
                 let (file, response) = try await URLSession.shared.download(for: req)
                 if let http = response as? HTTPURLResponse, http.statusCode != 200 {
-                    throw StudioImport.ImportError(message: "Studio couldn't send the model (error \(http.statusCode)).")
+                    throw StudioImport.ImportError(message: String(localized: "Studio couldn't send the model (error \(http.statusCode))."))
                 }
                 let tris = try await Task.detached { try StudioImport.apply(glb: file, to: folder) }.value
                 try? FileManager.default.removeItem(at: file)
-                imported = "Imported \(tris.formatted()) triangles. Close this screen to see it."
+                imported = String(localized: "Imported \(tris.formatted()) triangles. Close this screen to see it.")
             } catch {
                 importError = error.localizedDescription
             }
@@ -217,7 +217,7 @@ struct RawTransferView: View {
         Task {
             do {
                 let tris = try await Task.detached { try StudioImport.apply(glb: url, to: folder) }.value
-                imported = "Imported \(tris.formatted()) triangles. Close this screen to see it."
+                imported = String(localized: "Imported \(tris.formatted()) triangles. Close this screen to see it.")
             } catch {
                 importError = error.localizedDescription
             }

@@ -1,0 +1,6 @@
+/* Plan E4: the English permission texts, identical to project.yml (info: properties). This file makes English a
+   localization of its own in the app bundle next to Arabic; keep both in step with project.yml. */
+"NSCameraUsageDescription" = "Scanvas uses the camera and LiDAR sensor to scan rooms, spaces and objects, and to take photos for notes pinned to a scan.";
+"NSPhotoLibraryUsageDescription" = "Scanvas reads the photos you pick so it can turn them into 3D models or attach them to notes.";
+"NSPhotoLibraryAddUsageDescription" = "Scanvas saves snapshots of your scans to your photo library.";
+"NSLocalNetworkUsageDescription" = "Scanvas finds Scanvas Studio on your computer and sends raw scans to it over Wi-Fi.";

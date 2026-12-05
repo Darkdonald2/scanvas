@@ -25,9 +25,9 @@ enum FlyVideoError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .cancelled: return "Cancelled."
+        case .cancelled: return String(localized: "Cancelled.")
         case .setup(let s): return s
-        case .writer(let s): return "The video could not be written: " + s
+        case .writer(let s): return String(localized: "The video could not be written: \(s)")
         case .nothing(let s): return s
         }
     }
@@ -70,13 +70,13 @@ final class FlyVideoWriter {
         let fm = FileManager.default
         if fm.fileExists(atPath: url.path) {
             do { try fm.removeItem(at: url) } catch {
-                throw FlyVideoError.setup("Couldn't replace the old video: \(error.localizedDescription)")
+                throw FlyVideoError.setup(String(localized: "Couldn't replace the old video: \(error.localizedDescription)"))
             }
         }
         do {
             writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
         } catch {
-            throw FlyVideoError.setup("Couldn't start the video file: \(error.localizedDescription)")
+            throw FlyVideoError.setup(String(localized: "Couldn't start the video file: \(error.localizedDescription)"))
         }
         let pixels = width * height
         let compression: [String: Any] = [
@@ -107,7 +107,7 @@ final class FlyVideoWriter {
         ]
         adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: attributes)
         guard writer.canAdd(input) else {
-            throw FlyVideoError.setup("This device can't write H.264 video at \(width) × \(height).")
+            throw FlyVideoError.setup(String(localized: "This device can't write H.264 video at \(width) × \(height)."))
         }
         writer.add(input)
         guard writer.startWriting() else {
@@ -198,7 +198,7 @@ enum FlyVideo {
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         } catch {
-            throw FlyVideoError.setup("Couldn't make the Exports folder: \(error.localizedDescription)")
+            throw FlyVideoError.setup(String(localized: "Couldn't make the Exports folder: \(error.localizedDescription)"))
         }
         return dir.appendingPathComponent(safe + suffix + ".mp4")
     }
@@ -214,7 +214,7 @@ enum FlyVideo {
 
     static func makeRenderer(_ scene: SCNScene) throws -> SCNRenderer {
         guard let device = MTLCreateSystemDefaultDevice() else {
-            throw FlyVideoError.setup("This device has no Metal graphics, which the video needs.")
+            throw FlyVideoError.setup(String(localized: "This device has no Metal graphics, which the video needs."))
         }
         let renderer = SCNRenderer(device: device, options: nil)
         renderer.scene = scene
@@ -262,7 +262,7 @@ enum TourVideoMaker {
     static func make(folder: URL, name: String, shape: FlyVideoShape, cancel: FlyCancel,
                      progress: @escaping (Double) -> Void) throws -> URL {
         let list = stops(folder: folder)
-        guard !list.isEmpty else { throw FlyVideoError.nothing("This tour has no stitched stops yet.") }
+        guard !list.isEmpty else { throw FlyVideoError.nothing(String(localized: "This tour has no stitched stops yet.")) }
         let positions: [SIMD3<Float>] = list.map { $0.stop.point }
         let rotations: [Float] = list.map { $0.stop.rotation }
         let pans = TourPanPlan.plan(positions: positions, rotations: rotations)
@@ -313,7 +313,7 @@ enum TourVideoMaker {
                         nextStop = -1
                         frontStop = f.stop
                         guard frontImage != nil else {
-                            throw FlyVideoError.nothing("Couldn't read the panorama of stop \(f.stop + 1).")
+                            throw FlyVideoError.nothing(String(localized: "Couldn't read the panorama of stop \(f.stop + 1)."))
                         }
                     }
                     // The next stop only while fading to it.
@@ -322,7 +322,7 @@ enum TourVideoMaker {
                         nextImage = FlyVideo.image(list[f.stop + 1].url, maxPixel: maxPanoramaWidth)
                         nextStop = f.stop + 1
                         guard nextImage != nil else {
-                            throw FlyVideoError.nothing("Couldn't read the panorama of stop \(f.stop + 2).")
+                            throw FlyVideoError.nothing(String(localized: "Couldn't read the panorama of stop \(f.stop + 2)."))
                         }
                     }
                     SCNTransaction.begin()
@@ -406,10 +406,10 @@ enum ModelVideoMaker {
     static func make(kind: ScanKind, folder: URL, name: String, views: [CameraPose], secondsPerSegment: Double,
                      shape: FlyVideoShape, cancel: FlyCancel, progress: @escaping (Double) -> Void) throws -> URL {
         guard let path = FlyPath(views, secondsPerSegment: secondsPerSegment) else {
-            throw FlyVideoError.nothing("Add at least two views to make a video.")
+            throw FlyVideoError.nothing(String(localized: "Add at least two views to make a video."))
         }
         guard let scene = scene(kind: kind, folder: folder) else {
-            throw FlyVideoError.nothing("Couldn't read this scan's model.")
+            throw FlyVideoError.nothing(String(localized: "Couldn't read this scan's model."))
         }
         if cancel.isCancelled { throw FlyVideoError.cancelled }
         scene.background.contents = UIColor(white: 0.08, alpha: 1)

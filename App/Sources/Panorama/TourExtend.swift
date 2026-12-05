@@ -117,9 +117,9 @@ enum TourWorldMap {
 struct TourFacingCard: View {
     var image: UIImage?
     var loaded: Bool
-    var title: String
-    var detail: String
-    var note: String
+    var title: LocalizedStringKey
+    var detail: LocalizedStringKey
+    var note: LocalizedStringKey
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {

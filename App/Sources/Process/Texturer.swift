@@ -87,7 +87,7 @@ enum Texturer {
         }
 
         // Exposure: a brightness/colour gain per photo so neighbouring photos match.
-        progress(Progress(message: "Matching photo brightness…", fraction: 0))
+        progress(Progress(message: String(localized: "Matching photo brightness…"), fraction: 0))
         let gains = exposureGains(mesh: mesh, frames: frames)
 
         /// The colour photo fi shows at a world point (from its small copy, with its gain), or nil if unusable.
@@ -108,7 +108,7 @@ enum Texturer {
 
         // Pass 1: best view per triangle, counted as votes per photo. Along the way, the colour all the photos
         // that see a triangle agree on is noted, to level out patches later.
-        progress(Progress(message: "Choosing the best photo for each surface…", fraction: 0.03))
+        progress(Progress(message: String(localized: "Choosing the best photo for each surface…"), fraction: 0.03))
         var best = [Int32](repeating: -1, count: triCount)
         var bestScore = [Float](repeating: 0, count: triCount)
         var agreed = [SIMD3<Float>](repeating: .zero, count: triCount)
@@ -134,7 +134,7 @@ enum Texturer {
               }
             }
         }
-        progress(Progress(message: "Choosing the best photo for each surface…", fraction: 0.4))
+        progress(Progress(message: String(localized: "Choosing the best photo for each surface…"), fraction: 0.4))
 
         // Pass 2: among near-best views prefer popular photos, which gives larger, seamless patches.
         var votes = [Int](repeating: 0, count: frames.count)
@@ -155,7 +155,7 @@ enum Texturer {
                 }
             }
         }
-        progress(Progress(message: "Blending photo seams…", fraction: 0.6))
+        progress(Progress(message: String(localized: "Blending photo seams…"), fraction: 0.6))
 
         // Pass 3: let each triangle follow its neighbours' photo when that photo also sees it well,
         // which removes small islands and most visible seams.
@@ -213,7 +213,7 @@ enum Texturer {
 
         // What each triangle's own photo shows there, next to the colour all photos agreed on: the difference
         // is levelled out per patch below, so patches from different photos meet without a step in brightness.
-        progress(Progress(message: "Matching photo brightness…", fraction: 0.66))
+        progress(Progress(message: String(localized: "Matching photo brightness…"), fraction: 0.66))
         var own = [SIMD3<Float>](repeating: .zero, count: triCount)
         for t in 0..<triCount where choice[t] >= 0 && agreed[t] != .zero {
             let centre = (mesh.positions[Int(mesh.indices[3 * t])] + mesh.positions[Int(mesh.indices[3 * t + 1])] + mesh.positions[Int(mesh.indices[3 * t + 2])]) / 3
@@ -223,7 +223,7 @@ enum Texturer {
         keyframes = []
         frames = frames.map { var f = $0; f.rgb = []; f.depth = []; return f }
 
-        progress(Progress(message: "Packing photo textures…", fraction: 0.7))
+        progress(Progress(message: String(localized: "Packing photo textures…"), fraction: 0.7))
 
         // Group triangles by photo and find the part of each photo they use.
         let untextured = (0..<triCount).filter { choice[$0] < 0 }
@@ -328,7 +328,7 @@ enum Texturer {
         ctx.interpolationQuality = .high
         let rowBytes = ctx.bytesPerRow
         for p in 0..<pages {
-            progress(Progress(message: "Encoding texture \(p + 1) of \(pages)…", fraction: 0.75 + 0.2 * Double(p) / Double(pages)))
+            progress(Progress(message: String(localized: "Encoding texture \(p + 1) of \(pages)…"), fraction: 0.75 + 0.2 * Double(p) / Double(pages)))
             try autoreleasepool {
                 ctx.setFillColor(gray: 0.5, alpha: 1)
                 ctx.fill(CGRect(x: 0, y: 0, width: side, height: side))
@@ -406,7 +406,7 @@ enum Texturer {
             }
         }
         result.untextured = rest
-        progress(Progress(message: "Saving…", fraction: 0.97))
+        progress(Progress(message: String(localized: "Saving…"), fraction: 0.97))
         return result
     }
 

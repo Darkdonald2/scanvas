@@ -40,7 +40,7 @@ struct ProjectInfoSheet: View {
                     Text("Type a new folder name or pick one. Leave it empty to keep the scan out of folders.")
                 }
             }
-            .navigationTitle(store.project(projectID)?.name ?? "Info")
+            .navigationTitle(store.project(projectID)?.name ?? String(localized: "Info"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }

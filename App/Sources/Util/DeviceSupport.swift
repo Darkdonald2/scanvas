@@ -9,7 +9,7 @@ import RealityKit  // with SwiftUI: ObjectCaptureSession lives in their cross-im
 @MainActor
 enum DeviceSupport {
     /// The short reason shown on a dimmed tile.
-    static let lidarReason = "Needs a LiDAR iPhone or iPad Pro"
+    static let lidarReason = String(localized: "Needs a LiDAR iPhone or iPad Pro")
 
     /// RoomPlan (Room mode).
     static var roomCapture: Bool { RoomCaptureSession.isSupported }
@@ -47,18 +47,18 @@ enum DeviceSupport {
     /// The short reason shown on the tile when the mode can't run here, or nil when it can.
     static func shortReason(_ mode: CaptureMode) -> String? {
         if isSupported(mode) { return nil }
-        return needsLiDAR(mode) ? lidarReason : "Needs ARKit, which this device doesn't support"
+        return needsLiDAR(mode) ? lidarReason : String(localized: "Needs ARKit, which this device doesn't support")
     }
 
     /// The longer explanation shown when a dimmed tile is tapped.
     static func explanation(_ mode: CaptureMode) -> String {
         switch mode {
-        case .room: return "Room scanning uses Apple's RoomPlan, which needs the LiDAR sensor of an iPhone Pro (12 Pro or newer) or iPad Pro."
-        case .space: return "Space scanning builds its 3D mesh from the LiDAR sensor of an iPhone Pro (12 Pro or newer) or iPad Pro."
-        case .pipes: return "Pipe surveys measure with the LiDAR sensor of an iPhone Pro (12 Pro or newer) or iPad Pro."
-        case .object: return "Guided Object Capture needs an iPhone Pro (12 Pro or newer) or iPad Pro with a LiDAR sensor."
-        case .photos: return "Building a model from photos on the device needs an iPhone Pro (12 Pro or newer) or iPad Pro with a LiDAR sensor."
-        case .measure, .panorama, .tour: return "This needs ARKit world tracking, which this device doesn't support."
+        case .room: return String(localized: "Room scanning uses Apple's RoomPlan, which needs the LiDAR sensor of an iPhone Pro (12 Pro or newer) or iPad Pro.")
+        case .space: return String(localized: "Space scanning builds its 3D mesh from the LiDAR sensor of an iPhone Pro (12 Pro or newer) or iPad Pro.")
+        case .pipes: return String(localized: "Pipe surveys measure with the LiDAR sensor of an iPhone Pro (12 Pro or newer) or iPad Pro.")
+        case .object: return String(localized: "Guided Object Capture needs an iPhone Pro (12 Pro or newer) or iPad Pro with a LiDAR sensor.")
+        case .photos: return String(localized: "Building a model from photos on the device needs an iPhone Pro (12 Pro or newer) or iPad Pro with a LiDAR sensor.")
+        case .measure, .panorama, .tour: return String(localized: "This needs ARKit world tracking, which this device doesn't support.")
         }
     }
 }

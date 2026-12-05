@@ -28,10 +28,10 @@ enum TourEditor {
     /// linked along the walked path (`TourGraph.removeStop`); tours without legs keep none. Refuses to remove
     /// the last stop. Returns the tour as saved. Main thread is fine (a folder of about 30 photos).
     static func deleteStop(_ id: Int, folder: URL) throws -> Tour {
-        guard var tour = Tour.load(folder) else { throw Failure(message: "The tour file couldn't be read.") }
-        guard let index = tour.stops.firstIndex(where: { $0.id == id }) else { throw Failure(message: "That stop is no longer in the tour.") }
+        guard var tour = Tour.load(folder) else { throw Failure(message: String(localized: "The tour file couldn't be read.")) }
+        guard let index = tour.stops.firstIndex(where: { $0.id == id }) else { throw Failure(message: String(localized: "That stop is no longer in the tour.")) }
         guard tour.stops.count > 1 else {
-            throw Failure(message: "A tour needs at least one stop. Delete the whole tour from the home screen instead.")
+            throw Failure(message: String(localized: "A tour needs at least one stop. Delete the whole tour from the home screen instead."))
         }
         tour.stops.remove(at: index)
         if let legs = tour.legs {
@@ -50,8 +50,8 @@ enum TourEditor {
     /// Puts a retake in place: the stitched retake folder replaces Stops/NN, and the stop gets the new rotation
     /// and photo count. Its position (and the legs) are kept. If moving the folder fails, the old one is put back.
     static func applyRetake(id: Int, folder: URL, photos: Int, faced: Float) throws {
-        guard var tour = Tour.load(folder) else { throw Failure(message: "The tour file couldn't be read.") }
-        guard let index = tour.stops.firstIndex(where: { $0.id == id }) else { throw Failure(message: "That stop is no longer in the tour.") }
+        guard var tour = Tour.load(folder) else { throw Failure(message: String(localized: "The tour file couldn't be read.")) }
+        guard let index = tour.stops.firstIndex(where: { $0.id == id }) else { throw Failure(message: String(localized: "That stop is no longer in the tour.")) }
         let fm = FileManager.default
         let temp = retakeFolder(id: id, in: folder)
         let target = stopFolder(id: id, in: folder)
@@ -137,7 +137,7 @@ struct TourRetakeView: View {
     @State private var faced: Float = 0
     @State private var ending = false
     @State private var progress = 0.0
-    @State private var step = "Stitching"
+    @State private var step = String(localized: "Stitching")
     @State private var failure: String?
     let folder: URL
     let stopID: Int
@@ -231,11 +231,11 @@ struct TourRetakeView: View {
     private var message: String {
         if phase == .capturing { return PanoGuide.message(model) }
         if PanoGuide.dark(model) { return PanoGuide.darkMessage }
-        if !model.tracking { return "Move the phone around a little so it can work out where it is" }
+        if !model.tracking { return String(localized: "Move the phone around a little so it can work out where it is") }
         if reference == nil && referenceLoaded {
-            return "Stand on the spot where stop \(stopNumber) was taken. Its old panorama couldn't be shown, so face the way you faced the first time."
+            return String(localized: "Stand on the spot where stop \(stopNumber) was taken. Its old panorama couldn't be shown, so face the way you faced the first time.")
         }
-        return "Stand on the spot where stop \(stopNumber) was taken and point the phone so the cross sits on the same thing as the cross in the picture."
+        return String(localized: "Stand on the spot where stop \(stopNumber) was taken and point the phone so the cross sits on the same thing as the cross in the picture.")
     }
 
     /// The old panorama's middle, with a cross on its centre, and the note that the position is kept.
@@ -281,7 +281,7 @@ struct TourRetakeView: View {
 
     private func start() {
         guard let heading = model.currentHeading() else {
-            model.errorMessage = "Hold the phone upright, pointing at the view in the picture, then tap start."
+            model.errorMessage = String(localized: "Hold the phone upright, pointing at the view in the picture, then tap start.")
             return
         }
         faced = Float(heading)
@@ -301,12 +301,12 @@ struct TourRetakeView: View {
             ending = false
             guard photos >= 4 else {
                 try? FileManager.default.removeItem(at: temp)
-                failure = "Too few photos were saved, so stop \(stopNumber) was left as it was."
+                failure = String(localized: "Too few photos were saved, so stop \(stopNumber) was left as it was.")
                 return
             }
             model.stop()
             phase = .building
-            step = "Stitching"
+            step = String(localized: "Stitching")
             await stitchAndReplace(photos: photos)
         }
     }
@@ -335,7 +335,7 @@ struct TourRetakeView: View {
             close(replaced: true)
         } catch {
             try? FileManager.default.removeItem(at: temp)
-            failure = "The new 360 couldn't be used (\(error.localizedDescription)). Stop \(stopNumber) was left as it was."
+            failure = String(localized: "The new 360 couldn't be used (\(error.localizedDescription)). Stop \(stopNumber) was left as it was.")
         }
     }
 

@@ -237,16 +237,16 @@ final class PipeTracer: ObservableObject {
 
     func addPoint() {
         if edgeStep > 0 { recordEdge(); return }
-        guard case let (p, joined)? = candidate() else { show("Aim the circle at the pipe"); return }
+        guard case let (p, joined)? = candidate() else { show(String(localized: "Aim the circle at the pipe")); return }
         var point = PipePoint(position: p, kind: kind)
         if let joined, kind == .point, joined.kind == .point { point.kind = .wye }
         survey.runs[currentRun].points.append(point)
         kind = .point
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         if joined != nil {
-            show("Joined to an existing pipe")
+            show(String(localized: "Joined to an existing pipe"))
         } else if !hud.steady {
-            show("Tip: hold still for a moment for the most accurate point")
+            show(String(localized: "Tip: hold still for a moment for the most accurate point"))
         }
         rebuild()
     }
@@ -270,13 +270,13 @@ final class PipeTracer: ObservableObject {
             survey.runs.append(PipeRun(name: "\(system)-\(n)", system: system, diameter: run.diameter))
             currentRun = survey.runs.count - 1
         }
-        show("Started \(run.name). Begin at its upstream end.")
+        show(String(localized: "Started \(run.name). Begin at its upstream end."))
         rebuild()
     }
 
     func select(run index: Int) {
         currentRun = index
-        show("Continuing \(run.name)")
+        show(String(localized: "Continuing \(run.name)"))
         rebuild()
     }
 
@@ -290,13 +290,13 @@ final class PipeTracer: ObservableObject {
         sizeSamples = []
         sizeStarted = (scanner.arView.session.currentFrame?.timestamp ?? 0)
         sizing = true
-        show("Hold the circle on the pipe…")
+        show(String(localized: "Hold the circle on the pipe…"))
     }
 
     private func finishSizing() {
         sizing = false
         guard sizeSamples.count >= 4 else {
-            show("Couldn't see both edges of the pipe. Use “Tap both edges” instead.")
+            show(String(localized: "Couldn't see both edges of the pipe. Use “Tap both edges” instead."))
             return
         }
         let sorted = sizeSamples.sorted()
@@ -306,15 +306,15 @@ final class PipeTracer: ObservableObject {
     func startEdges() {
         edgeFirst = nil
         edgeStep = 1
-        show("Aim at one side edge of the pipe and tap +")
+        show(String(localized: "Aim at one side edge of the pipe and tap +"))
     }
 
     private func recordEdge() {
-        guard let hit = aimHit else { show("Aim at the pipe edge"); return }
+        guard let hit = aimHit else { show(String(localized: "Aim at the pipe edge")); return }
         if edgeStep == 1 {
             edgeFirst = hit
             edgeStep = 2
-            show("Now the opposite edge, and tap +")
+            show(String(localized: "Now the opposite edge, and tap +"))
         } else if let first = edgeFirst {
             edgeStep = 0
             applyMeasuredDiameter(simd_distance(first, hit))
@@ -326,21 +326,21 @@ final class PipeTracer: ObservableObject {
         let nearest = presets.min { abs($0 - raw) < abs($1 - raw) } ?? raw
         let d = abs(nearest - raw) / nearest < 0.2 ? nearest : (raw * 1000).rounded() / 1000
         survey.runs[currentRun].diameter = d
-        show("Measured \(units.diameter(raw)) → using \(units.diameter(d))")
+        show(String(localized: "Measured \(units.diameter(raw)) → using \(units.diameter(d))"))
         rebuild()
     }
 
     func setFloorHere() {
-        guard let hit = aimHit else { show("Aim at the floor"); return }
+        guard let hit = aimHit else { show(String(localized: "Aim at the floor")); return }
         survey.floorY = hit.y
         survey.floorMeasured = true
-        show("Floor level set")
+        show(String(localized: "Floor level set"))
     }
 
     func setCeilingHere() {
-        guard let hit = aimHit else { show("Aim at the soffit"); return }
+        guard let hit = aimHit else { show(String(localized: "Aim at the soffit")); return }
         survey.ceilingY = hit.y
-        show("Soffit level set")
+        show(String(localized: "Soffit level set"))
     }
 
     func show(_ text: String) {
@@ -409,7 +409,7 @@ final class PipeTracer: ObservableObject {
             DispatchQueue.main.async {
                 self.survey.photos.append(photo)
                 self.photosTaken = self.survey.photos.count
-                self.show("Photo saved (\(w)×\(h))")
+                self.show(String(localized: "Photo saved (\(w)×\(h))"))
             }
         }
     }

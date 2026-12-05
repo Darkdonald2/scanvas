@@ -1,0 +1,6 @@
+/* Plan E4: Arabic permission texts (machine-made translation; a native speaker should review it).
+   The English originals are in project.yml (info: properties). The app's name stays "Scanvas". */
+"NSCameraUsageDescription" = "يستخدم Scanvas الكاميرا ومستشعر LiDAR لمسح الغرف والمساحات والأجسام، ولالتقاط صور للملاحظات المثبّتة على المسح.";
+"NSPhotoLibraryUsageDescription" = "يقرأ Scanvas الصور التي تختارها ليحوّلها إلى نماذج ثلاثية الأبعاد أو يرفقها بالملاحظات.";
+"NSPhotoLibraryAddUsageDescription" = "يحفظ Scanvas لقطات من مسوحاتك في مكتبة الصور.";
+"NSLocalNetworkUsageDescription" = "يعثر Scanvas على Scanvas Studio في كمبيوترك ويرسل إليه المسوحات الخام عبر Wi-Fi.";

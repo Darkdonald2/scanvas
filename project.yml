@@ -5,6 +5,9 @@ options:
   deploymentTarget:
     iOS: "17.0"
   createIntermediateGroups: true
+  # Plan E4: English is the development language; Arabic comes from App/Resources/Localizable.xcstrings and
+  # App/Resources/ar.lproj (whose folder also adds "ar" to the project's known regions).
+  developmentLanguage: en
 settings:
   base:
     SWIFT_VERSION: "5.0"
@@ -24,6 +27,11 @@ targets:
       path: App/Resources/Info.plist
       properties:
         CFBundleDisplayName: Scanvas
+        # Plan E4: the app is in English and Arabic (iOS picks by the phone's or the app's language setting).
+        CFBundleDevelopmentRegion: en
+        CFBundleLocalizations:
+          - en
+          - ar
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}

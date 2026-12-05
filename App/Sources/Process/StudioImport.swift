@@ -10,8 +10,8 @@ enum StudioImport {
         var errorDescription: String? { message }
     }
 
-    private static let damaged = ImportError(message: "The model file is damaged or incomplete. Send it to the phone again.")
-    private static let layout = ImportError(message: "This GLB isn't laid out the way Scanvas can read: it needs a mesh with photo textures.")
+    private static let damaged = ImportError(message: String(localized: "The model file is damaged or incomplete. Send it to the phone again."))
+    private static let layout = ImportError(message: String(localized: "This GLB isn't laid out the way Scanvas can read: it needs a mesh with photo textures."))
 
     /// Where an accessor's values sit in the file.
     private struct Span {
@@ -20,7 +20,7 @@ enum StudioImport {
 
     static func apply(glb url: URL, to folder: URL) throws -> Int {
         let data = try Data(contentsOf: url, options: .mappedIfSafe)
-        guard data.count > 28, u32(data, 0) == 0x4654_6C67 else { throw ImportError(message: "That file isn't a GLB model.") }
+        guard data.count > 28, u32(data, 0) == 0x4654_6C67 else { throw ImportError(message: String(localized: "That file isn't a GLB model.")) }
         let jsonLength = Int(u32(data, 12))
         guard u32(data, 16) == 0x4E4F_534A, jsonLength > 0, data.count >= 20 + jsonLength + 8 else { throw damaged }
         guard let json = try? JSONSerialization.jsonObject(with: data.subdata(in: 20..<(20 + jsonLength))) as? [String: Any] else {
@@ -80,7 +80,7 @@ enum StudioImport {
                 image = source
             }
             guard images.indices.contains(image), let iv = images[image]["bufferView"] as? Int, views.indices.contains(iv) else {
-                throw ImportError(message: "This model has no photo texture inside it. In Scanvas Studio, use model_textured.glb.")
+                throw ImportError(message: String(localized: "This model has no photo texture inside it. In Scanvas Studio, use model_textured.glb."))
             }
             let start = binStart + (views[iv]["byteOffset"] as? Int ?? 0), length = views[iv]["byteLength"] as? Int ?? 0
             guard start >= binStart, length > 4, start + length <= data.count else { throw damaged }
@@ -88,7 +88,7 @@ enum StudioImport {
             if !(bytes[bytes.startIndex] == 0xFF && bytes[bytes.startIndex + 1] == 0xD8) {
                 // Not a JPEG (GLBs from other programs often hold PNG): convert, since scans keep JPEG textures.
                 guard let jpeg = UIImage(data: bytes)?.jpegData(compressionQuality: 0.92) else {
-                    throw ImportError(message: "The model's texture picture couldn't be read.")
+                    throw ImportError(message: String(localized: "The model's texture picture couldn't be read."))
                 }
                 bytes = jpeg
             }
@@ -106,7 +106,7 @@ enum StudioImport {
             if let n = attrs["NORMAL"], let s = try? floatSpan(n, components: 3), s.count == page.positions.count {
                 page.normals = vec3(data, s)
             }
-            guard let t = attrs["TEXCOORD_0"] else { throw ImportError(message: "This model has no photo texture.") }
+            guard let t = attrs["TEXCOORD_0"] else { throw ImportError(message: String(localized: "This model has no photo texture.")) }
             // glTF and Scanvas both count texture rows from the top.
             page.uvs = vec2(data, try floatSpan(t, components: 2))
             if let idx = prim["indices"] as? Int {

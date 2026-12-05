@@ -59,7 +59,7 @@ struct ProjectDetailView: View {
     var body: some View {
         VStack(spacing: 0) {
             if project.kind != .object {
-                Picker("View", selection: $tab) { ForEach(Tab.allCases, id: \.self) { Text($0.rawValue) } }
+                Picker("View", selection: $tab) { ForEach(Tab.allCases, id: \.self) { Text(LocalizedStringKey($0.rawValue)) } }
                     .pickerStyle(.segmented).padding(.horizontal).padding(.bottom, 8)
             }
             if project.kind == .space { processingBanner }
@@ -173,7 +173,7 @@ struct ProjectDetailView: View {
 
     // MARK: Unfinished processing (plan E2)
 
-    private static let leaveText = "Processing continues if iOS allows it; otherwise it resumes when you open the scan."
+    private static let leaveText = String(localized: "Processing continues if iOS allows it; otherwise it resumes when you open the scan.")
 
     private var processingUnfinished: Bool {
         center.isRunning(project.id) || resumePlan != .nothing
@@ -218,12 +218,12 @@ struct ProjectDetailView: View {
 
     private var interruptedText: String {
         if case .failed(let message) = center.outcomes[project.id] {
-            return "It stopped with an error: \(message). Continue tries again from the last finished step."
+            return String(localized: "It stopped with an error: \(message). Continue tries again from the last finished step.")
         }
         if let state = resumeState, !state.mayAutoResume {
-            return "It stopped several times at the same step, possibly because the phone ran out of memory. Close other apps, then continue from the last finished step."
+            return String(localized: "It stopped several times at the same step, possibly because the phone ran out of memory. Close other apps, then continue from the last finished step.")
         }
-        return "Continue picks up from the last finished step. " + Self.leaveText
+        return String(localized: "Continue picks up from the last finished step. \(Self.leaveText)")
     }
 
     /// Reads processing.json and checks the folder. Cheap; main thread.
@@ -259,7 +259,7 @@ struct ProjectDetailView: View {
             if project.kind != .object {
                 HStack {
                     Picker("View", selection: $viewMode) {
-                        ForEach(ViewMode.allCases, id: \.self) { Text($0.rawValue) }
+                        ForEach(ViewMode.allCases, id: \.self) { Text(LocalizedStringKey($0.rawValue)) }
                     }
                     .pickerStyle(.segmented).frame(maxWidth: 200)
                     Button { resetToken += 1 } label: {
@@ -282,6 +282,8 @@ struct ProjectDetailView: View {
                         Spacer()
                         LiftStick(value: $lift)
                     }
+                    // Plan E4: walk stick on the left, lift on the right in every language (the hint says so).
+                    .environment(\.layoutDirection, .leftToRight)
                 }
             }
             if measure.measuring {
@@ -293,7 +295,7 @@ struct ProjectDetailView: View {
             HStack {
                 if project.kind != .object {
                     Picker("Shading", selection: $shading) {
-                        ForEach(Shading.allCases, id: \.self) { Text($0.rawValue) }
+                        ForEach(Shading.allCases, id: \.self) { Text(LocalizedStringKey($0.rawValue)) }
                     }
                     .pickerStyle(.segmented).frame(maxWidth: 260)
                 }
@@ -307,7 +309,7 @@ struct ProjectDetailView: View {
 
     private var sectionControl: some View {
         VStack(spacing: 4) {
-            Text("Section height " + units.length(Float(sectionHeight))).font(.caption.weight(.semibold))
+            Text("Section height \(units.length(Float(sectionHeight)))").font(.caption.weight(.semibold))
             Slider(value: $sectionHeight, in: 0.2...3.0, step: 0.05, onEditingChanged: { editing in
                 if !editing { recomputeSection() }
             })
@@ -335,15 +337,26 @@ struct ProjectDetailView: View {
     }
 
     private var statItems: [(String, String)] {
+        // Plan E4: one item per statement, so each label's String(localized:) is type-checked on its own.
+        var items: [(String, String)] = []
         if let plan, project.kind == .room {
-            return [("Floor area", units.area(plan.floorArea)), ("Ceiling", units.length(plan.ceilingHeight)),
-                    ("Wall length", units.length(plan.wallLength)), ("Walls", "\(plan.walls.count)"),
-                    ("Doors", "\(plan.doors.count)"), ("Windows", "\(plan.windows.count)"), ("Objects", "\(plan.objects.count)")]
+            items.append((String(localized: "Floor area"), units.area(plan.floorArea)))
+            items.append((String(localized: "Ceiling"), units.length(plan.ceilingHeight)))
+            items.append((String(localized: "Wall length"), units.length(plan.wallLength)))
+            items.append((String(localized: "Walls"), "\(plan.walls.count)"))
+            items.append((String(localized: "Doors"), "\(plan.doors.count)"))
+            items.append((String(localized: "Windows"), "\(plan.windows.count)"))
+            items.append((String(localized: "Objects"), "\(plan.objects.count)"))
+            return items
         }
         if let mesh {
             let size = mesh.bounds.max - mesh.bounds.min
-            return [("Width", units.length(size.x)), ("Depth", units.length(size.z)), ("Height", units.length(size.y)),
-                    ("Triangles", mesh.triangleCount.formatted()), ("Vertices", mesh.vertexCount.formatted())]
+            items.append((String(localized: "Width"), units.length(size.x)))
+            items.append((String(localized: "Depth"), units.length(size.z)))
+            items.append((String(localized: "Height"), units.length(size.y)))
+            items.append((String(localized: "Triangles"), mesh.triangleCount.formatted()))
+            items.append((String(localized: "Vertices"), mesh.vertexCount.formatted()))
+            return items
         }
         return []
     }

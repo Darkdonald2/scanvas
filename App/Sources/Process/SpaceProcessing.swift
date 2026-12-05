@@ -299,13 +299,13 @@ final class SpaceRun {
         collected = nil
         var log = ["collected: \(mesh.triangleCount) triangles, \(mesh.vertexCount) vertices, classes \(mesh.faceClasses.count)"]
         if s.clean {
-            report("Cleaning mesh…", 0.01)
+            report(String(localized: "Cleaning mesh…"), 0.01)
             let cleaned = mesh.cleaned()
             if !cleaned.isEmpty { mesh = cleaned }
             log.append("cleaned: \(mesh.triangleCount) triangles")
         }
         if s.smooth {
-            report("Smoothing mesh…", 0.015)
+            report(String(localized: "Smoothing mesh…"), 0.015)
             mesh = mesh.smoothed()
             log.append("smoothed: \(mesh.triangleCount) triangles, normals match winding \(SceneExport.facesTowardNormals(mesh))")
         }
@@ -315,19 +315,19 @@ final class SpaceRun {
             mesh = mesh.orientedToward(cameras: cameras)
             log.append("oriented to \(cameras.count) camera positions, normals match winding \(SceneExport.facesTowardNormals(mesh))")
         }
-        report("Facing surfaces…", 0.018)
+        report(String(localized: "Facing surfaces…"), 0.018)
         log.append(state.notes.coverage)
         if let overlay = state.notes.overlay { log.append(overlay) }
         if s.colour {
-            report("Colouring mesh…", 0.02)
-            MeshScanner.colourize(&mesh, frames: all) { p in self.report("Colouring mesh…", 0.02 + 0.08 * p) }
+            report(String(localized: "Colouring mesh…"), 0.02)
+            MeshScanner.colourize(&mesh, frames: all) { p in self.report(String(localized: "Colouring mesh…"), 0.02 + 0.08 * p) }
         }
         if s.fillHoles {
             // After colouring, so a new centre vertex takes the average colour of its rim (colourize would leave a
             // vertex over a real opening grey). The filled triangles are ordinary triangles from here on: the
             // texturer gives them a photo only if one really sees a surface there, otherwise they go with the
             // other unseen triangles into the vertex-coloured part.
-            report("Filling small holes…", 0.1)
+            report(String(localized: "Filling small holes…"), 0.1)
             let filled = mesh.fillSmallHoles()
             log.append(filled.summary)
         }
@@ -349,9 +349,9 @@ final class SpaceRun {
         let list = try takePhotoFrames(refined: false)
         let mesh = try currentMesh()
         var log = photoLines(list.count)
-        report("Refining cameras…", 0.1)
+        report(String(localized: "Refining cameras…"), 0.1)
         let outcome = CameraRefiner.refine(list, mesh: mesh) { p in
-            self.report("Refining cameras…", 0.1 + 0.1 * p)
+            self.report(String(localized: "Refining cameras…"), 0.1 + 0.1 * p)
         }
         // Photos that fit the mesh nowhere are left out: they would paint things in the wrong place.
         frames = zip(outcome.frames, outcome.keep).filter { $0.1 }.map { $0.0 }
@@ -395,7 +395,7 @@ final class SpaceRun {
         let mesh = try currentMesh()
         frames = nil
         try? FileManager.default.removeItem(at: photos)
-        report("Saving…", 0.97)
+        report(String(localized: "Saving…"), 0.97)
         let s = state.settings
         let settings = "settings: clean \(s.clean), refine \(s.refine), smooth \(s.smooth), fill holes \(s.fillHoles), compact \(s.compact), full-res \(s.fullRes)"
         try? ([settings] + state.log).joined(separator: "\n").write(to: folder.appendingPathComponent("processing.txt"), atomically: true, encoding: .utf8)
@@ -408,7 +408,7 @@ final class SpaceRun {
     // MARK: Loading saved data (only when a run is continued)
 
     private func loadInputs() throws {
-        report("Loading the saved scan…", 0.005)
+        report(String(localized: "Loading the saved scan…"), 0.005)
         collected = try MeshData(contentsOf: work.appendingPathComponent(ProcessingFile.collected))
         frames = try SpaceProcessing.readKeyframes(work.appendingPathComponent(ProcessingFile.keyframes), photosOnly: false)
     }
@@ -427,7 +427,7 @@ final class SpaceRun {
             frames = nil
             return list
         }
-        report("Loading the saved photos…", 0.1)
+        report(String(localized: "Loading the saved photos…"), 0.1)
         var list = try SpaceProcessing.readKeyframes(work.appendingPathComponent(ProcessingFile.keyframes), photosOnly: true)
         guard refined else { return list }
         let cameras = try CameraFile.read(work.appendingPathComponent(ProcessingFile.cameras))

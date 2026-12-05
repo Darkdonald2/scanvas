@@ -123,8 +123,27 @@ jobs:
         run: |
           swiftc -O -wmo App/Sources/Models/PlanModel.swift App/Sources/Process/Quantities.swift App/Sources/Process/SurfaceIndex.swift App/Sources/Process/ScanCompare.swift Tests/ScanCompare/main.swift -o scan-compare-test
           ./scan-compare-test
+      # The Arabic interface (plan E4): every Arabic text in the String Catalog has the same format specifiers as its
+      # English key, and the permission texts exist in both languages (see Tests/Localization/check_catalog.py).
+      - name: Check the Arabic strings catalog
+        env:
+          PYTHONIOENCODING: utf-8
+        run: python3 Tests/Localization/check_catalog.py
       - name: Build
         run: bash make-ipa.command
+      # Proof that Xcode compiled the String Catalog and the permission texts into the app: read them back from the IPA.
+      - name: Check the Arabic strings are bundled
+        env:
+          PYTHONIOENCODING: utf-8
+        run: |
+          rm -rf ipa-check && mkdir ipa-check
+          unzip -q Scanvas.ipa 'Payload/Scanvas.app/*.lproj/*' -d ipa-check
+          APP=ipa-check/Payload/Scanvas.app
+          ls -l "$APP"/*.lproj
+          plutil -convert json -o ar-strings.json "$APP/ar.lproj/Localizable.strings"
+          plutil -convert json -o ar-info.json "$APP/ar.lproj/InfoPlist.strings"
+          python3 -c "import json; d = json.load(open('ar-strings.json', encoding='utf-8')); print(len(d), 'Arabic strings in the app; Settings ->', d['Settings']); assert d['Settings'] == 'الإعدادات'; assert d['%lld of %lld'] == '%lld من %lld'"
+          python3 -c "import json; d = json.load(open('ar-info.json', encoding='utf-8')); print('Camera permission (ar):', d['NSCameraUsageDescription']); assert 'Scanvas' in d['NSCameraUsageDescription']"
       # The tour web export (plan B3) reads its page from the app bundle: check it was copied in with its marker.
       # The page itself is tested in a browser by Tests/TourViewer/run.js (Playwright; not run here).
       - name: Check the tour viewer page is bundled

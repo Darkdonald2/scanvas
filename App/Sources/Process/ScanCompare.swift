@@ -357,7 +357,7 @@ final class ScanComparison {
     // MARK: Automatic alignment
 
     func alignAutomatically(progress: (Double, String) -> Void = { _, _ in }) -> AlignmentResult {
-        progress(0.02, "Finding floors and walls")
+        progress(0.02, NSLocalizedString("Finding floors and walls", comment: ""))
         let dyGuess: Float
         if let fa = floorA, let fb = floorB {
             dyGuess = fa - fb
@@ -386,7 +386,7 @@ final class ScanComparison {
         let wallA = ScanCompare.planPoints(samplesA, transform: matrix_identity_float4x4)
         let wallB0 = ScanCompare.planPoints(samplesB, transform: matrix_identity_float4x4)
         guard wallA.count >= 20, wallB0.count >= 20 else {
-            return .failed("Too few walls in one of the scans to line them up. Align by hand instead.", method: .automatic)
+            return .failed(NSLocalizedString("Too few walls in one of the scans to line them up. Align by hand instead.", comment: ""), method: .automatic)
         }
         let cell = ScanCompare.planCell(wallA, wallB0)
         let occA = PlanOccupancy(wallA, cell: cell)
@@ -407,27 +407,27 @@ final class ScanComparison {
                 let score = fitness(pose, samples: scoreSet).within5
                 candidates.append(AlignCandidate(yaw: yaw, pose: pose, score: score))
             }
-            progress(0.05 + 0.65 * Double(k + 1) / Double(yaws.count), "Trying positions")
+            progress(0.05 + 0.65 * Double(k + 1) / Double(yaws.count), NSLocalizedString("Trying positions", comment: ""))
         }
         candidates.sort { $0.score > $1.score }
         guard let best = candidates.first else {
-            var r = AlignmentResult.failed("The scans could not be lined up. Align by hand instead.", method: .automatic)
+            var r = AlignmentResult.failed(NSLocalizedString("The scans could not be lined up. Align by hand instead.", comment: ""), method: .automatic)
             r.candidates = candidates
             return r
         }
         let corners = ScanCompare.corners(samplesB)
         let second = candidates.dropFirst().first { ScanCompare.poseGap(best.pose, $0.pose, corners) > CompareLimits.distinctPose }
 
-        progress(0.75, "Refining")
+        progress(0.75, NSLocalizedString("Refining", comment: ""))
         let refined = refine(from: best.pose, ladder: ScanCompare.fineLadder)
-        progress(0.98, "Checking")
+        progress(0.98, NSLocalizedString("Checking", comment: ""))
         var result = AlignmentResult()
         result.method = .automatic
         result.candidates = candidates
         result.bestScore = best.score
         result.secondScore = second?.score
         guard let r = refined else {
-            result.reason = "The scans could not be lined up. Align by hand instead."
+            result.reason = NSLocalizedString("The scans could not be lined up. Align by hand instead.", comment: "")
             return result
         }
         result.transform = r.pose
@@ -436,7 +436,7 @@ final class ScanComparison {
         let v = ScanCompare.verdict(fit: r.fit, best: best.score, second: second?.score, manual: false)
         result.verdict = v.0
         result.reason = v.1
-        progress(1, "Done")
+        progress(1, NSLocalizedString("Done", comment: ""))
         return result
     }
 
@@ -462,17 +462,17 @@ final class ScanComparison {
     /// about Y + shift: gravity is known, and a free fit would tilt with every centimetre of tapping error), then ICP.
     func alignManually(pointsA: [SIMD3<Float>], pointsB: [SIMD3<Float>]) -> AlignmentResult {
         guard pointsA.count == pointsB.count, pointsA.count >= 2 else {
-            return .failed("Tap the same number of points (at least 2) on each scan.", method: .manual)
+            return .failed(NSLocalizedString("Tap the same number of points (at least 2) on each scan.", comment: ""), method: .manual)
         }
         guard let start = ScanCompare.levelFit(from: pointsB, to: pointsA) else {
-            return .failed("The points are too close together. Pick points further apart (corners work best).", method: .manual)
+            return .failed(NSLocalizedString("The points are too close together. Pick points further apart (corners work best).", comment: ""), method: .manual)
         }
         var worst: Float = 0
         for i in pointsB.indices {
             worst = max(worst, simd_distance(ScanCompare.apply(start, pointsB[i]), pointsA[i]))
         }
         guard worst <= 0.5 else {
-            return .failed("The points do not match each other (one is \(Int(worst * 100)) cm off). Check the order and try again.", method: .manual)
+            return .failed(String(format: NSLocalizedString("The points do not match each other (one is %lld cm off). Check the order and try again.", comment: ""), Int(worst * 100)), method: .manual)
         }
         return alignFrom(start, method: .manual)
     }
@@ -481,7 +481,7 @@ final class ScanComparison {
     func alignFrom(_ start: simd_float4x4, method: AlignMethod) -> AlignmentResult {
         let ladder: [(Float, Int)] = method == .saved ? [(0.06, 6), (0.03, 8), (0.02, 8)] : ScanCompare.manualLadder
         guard let r = refine(from: start, ladder: ladder) else {
-            var out = AlignmentResult.failed("The scans do not overlap where the points put them.", method: method)
+            var out = AlignmentResult.failed(NSLocalizedString("The scans do not overlap where the points put them.", comment: ""), method: method)
             out.transform = start
             out.fit = fitness(start)
             return out
@@ -975,18 +975,18 @@ enum ScanCompare {
     static func verdict(fit: CompareFit, best: Float, second: Float?, manual: Bool) -> (CompareVerdict, String) {
         let pct = Int((fit.within5 * 100).rounded())
         if fit.within5 < CompareLimits.failedFit {
-            return (.failed, "Only \(pct)% of the second scan lies on the first after lining them up. Align by hand, or check these are scans of the same place.")
+            return (.failed, String(format: NSLocalizedString("Only %lld%% of the second scan lies on the first after lining them up. Align by hand, or check these are scans of the same place.", comment: ""), pct))
         }
         if let s = second, best - s < CompareLimits.ambiguityMargin {
-            return (.uncertain, "The space looks much the same in more than one position (for example a plain square room), so the automatic result may be wrong. Align by hand to be sure.")
+            return (.uncertain, NSLocalizedString("The space looks much the same in more than one position (for example a plain square room), so the automatic result may be wrong. Align by hand to be sure.", comment: ""))
         }
         if !manual && best < CompareLimits.minFeatureScore {
-            return (.uncertain, "Few walls or objects line up. Check the result, or align by hand.")
+            return (.uncertain, NSLocalizedString("Few walls or objects line up. Check the result, or align by hand.", comment: ""))
         }
         if fit.within5 < CompareLimits.goodFit {
-            return (.uncertain, "Only \(pct)% of the second scan lies on the first. The result may be wrong, or much has changed.")
+            return (.uncertain, String(format: NSLocalizedString("Only %lld%% of the second scan lies on the first. The result may be wrong, or much has changed.", comment: ""), pct))
         }
-        return (.good, "\(pct)% of the second scan lies within 5 cm of the first.")
+        return (.good, String(format: NSLocalizedString("%lld%% of the second scan lies within 5 cm of the first.", comment: ""), pct))
     }
 
     // MARK: ICP

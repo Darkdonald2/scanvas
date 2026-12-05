@@ -28,7 +28,7 @@ final class FlyViewList: ObservableObject {
 
     func add(_ pose: CameraPose) {
         views.append(FlyView(pose: pose))
-        if save() { show("View \(views.count) saved for the fly-through video") }
+        if save() { show(String(localized: "View \(views.count) saved for the fly-through video")) }
     }
 
     func delete(at offsets: IndexSet) {
@@ -54,7 +54,7 @@ final class FlyViewList: ObservableObject {
             }
             return true
         } catch {
-            show("Couldn't save the views: \(error.localizedDescription)")
+            show(String(localized: "Couldn't save the views: \(error.localizedDescription)"))
             return false
         }
     }
@@ -132,7 +132,7 @@ final class VideoJob: ObservableObject {
         case .failure(let error):
             if let e = error as? FlyVideoError, case .cancelled = e {
                 state = cancelled && UIApplication.shared.applicationState == .background
-                    ? .failed("Stopped because the app went to the background. Keep Scanvas open while the video is made.")
+                    ? .failed(String(localized: "Stopped because the app went to the background. Keep Scanvas open while the video is made."))
                     : .idle
             } else {
                 state = .failed(error.localizedDescription)
@@ -214,9 +214,9 @@ enum FlyPace: Double, CaseIterable, Identifiable {
     var id: Double { rawValue }
     var title: String {
         switch self {
-        case .short: return "Short"
-        case .medium: return "Medium"
-        case .long: return "Long"
+        case .short: return String(localized: "Short")
+        case .medium: return String(localized: "Medium")
+        case .long: return String(localized: "Long")
         }
     }
 }
@@ -245,7 +245,7 @@ struct FlyThroughSheet: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("View \(index + 1)")
                             if let added = view.added {
-                                Text("Saved " + added.formatted(date: .abbreviated, time: .shortened))
+                                Text("Saved \(added.formatted(date: .abbreviated, time: .shortened))")
                                     .font(.caption).foregroundStyle(.secondary)
                             }
                         }
@@ -261,7 +261,7 @@ struct FlyThroughSheet: View {
                     }
                     .pickerStyle(.segmented)
                     Picker("Shape", selection: $shape) {
-                        ForEach(FlyVideoShape.allCases) { s in Text(s.rawValue).tag(s) }
+                        ForEach(FlyVideoShape.allCases) { s in Text(LocalizedStringKey(s.rawValue)).tag(s) }
                     }
                     if poses.count >= 2 {
                         let seconds = pace.rawValue * Double(poses.count - 1)
@@ -332,7 +332,7 @@ struct TourVideoSheet: View {
                     LabeledContent("Stops", value: "\(stopCount)")
                     LabeledContent("Video length", value: "\(Int(seconds.rounded())) s")
                     Picker("Shape", selection: $shape) {
-                        ForEach(FlyVideoShape.allCases) { s in Text(s.rawValue).tag(s) }
+                        ForEach(FlyVideoShape.allCases) { s in Text(LocalizedStringKey(s.rawValue)).tag(s) }
                     }
                 } footer: {
                     Text("Visits the stitched stops in the order they were taken. At each stop the view turns slowly from the way you arrived toward the next stop, then fades into it.")

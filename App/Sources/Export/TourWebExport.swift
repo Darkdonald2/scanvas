@@ -49,11 +49,11 @@ enum TourWebExport {
 
     static func export(name: String, folder: URL, outDir: URL, safeName: String,
                        progress: @escaping (String) -> Void) throws -> URL {
-        guard let tour = Tour.load(folder) else { throw Failure(message: "The tour file couldn't be read.") }
+        guard let tour = Tour.load(folder) else { throw Failure(message: String(localized: "The tour file couldn't be read.")) }
         guard let templateURL = Bundle.main.url(forResource: "TourViewer", withExtension: "html"),
               let template = try? String(contentsOf: templateURL, encoding: .utf8),
               template.components(separatedBy: marker).count == 2 else {
-            throw Failure(message: "The web viewer is missing from the app.")
+            throw Failure(message: String(localized: "The web viewer is missing from the app."))
         }
         let fm = FileManager.default
         let site = outDir.appendingPathComponent(safeName, isDirectory: true)
@@ -66,7 +66,7 @@ enum TourWebExport {
         var files: [Int: String] = [:]
         for (n, i) in stitched.enumerated() {
             let stop = tour.stops[i]
-            progress("Preparing stop \(n + 1) of \(stitched.count)…")
+            progress(String(localized: "Preparing stop \(n + 1) of \(stitched.count)…"))
             let source = folder.appendingPathComponent(stop.folderName, isDirectory: true)
                 .appendingPathComponent(TourStop.panoramaName)
             let file = String(format: "stops/%02d.jpg", stop.id)
@@ -79,7 +79,7 @@ enum TourWebExport {
         }
         guard !kept.isEmpty else {
             try? fm.removeItem(at: site)
-            throw Failure(message: "None of this tour's stops has been stitched yet. Stitch them first (⋯ › Stitch missing stops).")
+            throw Failure(message: String(localized: "None of this tour's stops has been stitched yet. Stitch them first (⋯ › Stitch missing stops)."))
         }
 
         var newIndex: [Int: Int] = [:]
@@ -101,12 +101,12 @@ enum TourWebExport {
 
         // JSONEncoder writes "/" as "\/", so a name containing "</script>" cannot end the page's script early.
         let data = try JSONEncoder().encode(web)
-        guard let json = String(data: data, encoding: .utf8) else { throw Failure(message: "The tour couldn't be written.") }
+        guard let json = String(data: data, encoding: .utf8) else { throw Failure(message: String(localized: "The tour couldn't be written.")) }
         let html = template.replacingOccurrences(of: marker, with: json)
         try html.write(to: site.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
         try data.write(to: site.appendingPathComponent("tour.json"), options: .atomic)
 
-        progress("Zipping…")
+        progress(String(localized: "Zipping…"))
         let zip = outDir.appendingPathComponent(safeName + ExportFormat.tourWeb.suffix + ".zip")
         try? fm.removeItem(at: zip)
         try Exporter.zipFolder(site, to: zip)

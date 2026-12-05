@@ -213,7 +213,7 @@ struct MeshScanView: View {
     private func finishTapped() {
         guard !checking, !saving else { return }
         if let raw = scanner.raw, raw.frameCount == 0 {
-            errorMessage = "No raw photos have been recorded yet. Keep scanning until the green Recording label shows, then tap Finish again."
+            errorMessage = String(localized: "No raw photos have been recorded yet. Keep scanning until the green Recording label shows, then tap Finish again.")
             return
         }
         // Skipped (Finish as before) when the coverage view is off in Settings, no photos are taken, or the
@@ -286,22 +286,22 @@ struct MeshScanView: View {
 
     private func finish() {
         saving = true
-        status = "Collecting mesh…"
+        status = String(localized: "Collecting mesh…")
         let collected = scanner.collectMesh()
         if collected.isEmpty {
             saving = false
-            errorMessage = "No mesh was captured yet. Keep scanning for a few seconds, then tap Finish again."
+            errorMessage = String(localized: "No mesh was captured yet. Keep scanning for a few seconds, then tap Finish again.")
             return
         }
         if let raw = scanner.raw, raw.frameCount == 0 {
             saving = false
-            errorMessage = "No raw photos have been recorded yet. Keep scanning until the green Recording label shows, then tap Finish again."
+            errorMessage = String(localized: "No raw photos have been recorded yet. Keep scanning until the green Recording label shows, then tap Finish again.")
             return
         }
         scanner.stop()
         // Plan E2: asked once, the first time a Space scan is finished, so "<scan> is ready" can be shown later.
         Notifier.askOnce()
-        status = "Processing…"
+        status = String(localized: "Processing…")
         center.finishSpaceScan(project, collected: collected, scanner: scanner,
                                smooth: smoothMesh, colour: captureColour, fillHoles: fillHoles)
         // Plan G2: look for Studio ("Send now", or automatic sending). Never waits.
@@ -312,10 +312,10 @@ struct MeshScanView: View {
 
     private var leaveNote: String {
         if center.outcomes[project.id] == .stopped {
-            return "Paused while Scanvas was in the background. It continues when the app is open."
+            return String(localized: "Paused while Scanvas was in the background. It continues when the app is open.")
         }
-        guard resumableProcessing else { return "Keep the app open." }
-        return "You can leave the app. Processing continues if iOS allows it; otherwise it resumes when you open the scan."
+        guard resumableProcessing else { return String(localized: "Keep the app open.") }
+        return String(localized: "You can leave the app. Processing continues if iOS allows it; otherwise it resumes when you open the scan.")
     }
 
     /// Main thread.
@@ -340,7 +340,7 @@ struct MeshScanView: View {
         guard saving, scenePhase == .active, center.outcomes[project.id] == .stopped, !center.isRunning(project.id) else { return }
         if !center.resume(project.id) {
             saving = false
-            errorMessage = "Processing stopped and could not be continued. Open the scan from the home screen to see why."
+            errorMessage = String(localized: "Processing stopped and could not be continued. Open the scan from the home screen to see why.")
         }
     }
 }
@@ -389,10 +389,10 @@ struct CaptureWarningBanner: View {
 struct RawStatusBadge: View {
     @ObservedObject var scanner: MeshScanner
 
-    private var photos: String { scanner.raw != nil ? "raw photos" : "photos" }
+    private var photos: String { scanner.raw != nil ? String(localized: "raw photos") : String(localized: "photos") }
     private var pausedText: String {
-        let what: String = scanner.raw != nil ? "Raw photos" : "Photos"
-        return what + " paused. Move slowly until tracking recovers."
+        if scanner.raw != nil { return String(localized: "Raw photos paused. Move slowly until tracking recovers.") }
+        return String(localized: "Photos paused. Move slowly until tracking recovers.")
     }
 
     var body: some View {

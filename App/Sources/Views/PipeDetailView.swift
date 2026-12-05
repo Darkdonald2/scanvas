@@ -41,7 +41,7 @@ struct PipeDetailView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("View", selection: $tab) { ForEach(Tab.allCases, id: \.self) { Text($0.rawValue) } }
+            Picker("View", selection: $tab) { ForEach(Tab.allCases, id: \.self) { Text(LocalizedStringKey($0.rawValue)) } }
                 .pickerStyle(.segmented).padding(.horizontal).padding(.bottom, 8)
             StudioSendBanner(projectID: project.id)
             ZStack(alignment: .bottom) {
@@ -142,7 +142,7 @@ struct PipeDetailView: View {
         VStack(spacing: 8) {
             HStack {
                 Picker("View", selection: $viewMode) {
-                    ForEach(ViewMode.allCases, id: \.self) { Text($0.rawValue) }
+                    ForEach(ViewMode.allCases, id: \.self) { Text(LocalizedStringKey($0.rawValue)) }
                 }
                 .pickerStyle(.segmented).frame(maxWidth: 200)
                 Button { resetToken += 1 } label: {
@@ -159,6 +159,8 @@ struct PipeDetailView: View {
                     Spacer()
                     LiftStick(value: $lift)
                 }
+                // Plan E4: walk stick on the left, lift on the right in every language (the hint says so).
+                .environment(\.layoutDirection, .leftToRight)
             }
             if measure.measuring {
                 MeasureStatusBar(session: measure, units: units)
@@ -203,7 +205,7 @@ struct PipeDetailView: View {
                                     }
                                     .frame(height: 150).clipped()
                                     .clipShape(RoundedRectangle(cornerRadius: 10))
-                                    Text(survey.photos[i].caption.isEmpty ? "Photo \(i + 1)" : survey.photos[i].caption)
+                                    Text(survey.photos[i].caption.isEmpty ? String(localized: "Photo \(i + 1)") : survey.photos[i].caption)
                                         .font(.caption).lineLimit(1)
                                 }
                             }
@@ -240,7 +242,7 @@ struct PipeDetailView: View {
                     }
                 }
                 Button { showAlign = true } label: {
-                    LabeledContent("Drawing coordinates", value: survey.alignment.isAligned ? "Aligned" : "Not aligned")
+                    LabeledContent("Drawing coordinates", value: survey.alignment.isAligned ? String(localized: "Aligned") : String(localized: "Not aligned"))
                 }
             } header: { Text("Survey") } footer: {
                 Text("Segments flatter than the minimum fall are flagged orange; segments that rise in the flow direction are flagged red.")
@@ -262,7 +264,7 @@ struct PipeDetailView: View {
             TextField("Name", text: runBinding(run.id, \.name, run.name))
             Picker("System", selection: runBinding(run.id, \.system, run.system)) {
                 ForEach(systemCodes(including: run.system), id: \.self) { code in
-                    Text(code + (PipeSystem.presets.first { $0.code == code }.map { " · " + $0.name } ?? "")).tag(code)
+                    Text(code + (PipeSystem.presets.first { $0.code == code }.map { " · " + NSLocalizedString($0.name, comment: "") } ?? "")).tag(code)
                 }
             }
             Picker("Size", selection: runBinding(run.id, \.diameter, run.diameter)) {
@@ -280,10 +282,10 @@ struct PipeDetailView: View {
                         Text("\(j + 1)").font(.caption.monospacedDigit().weight(.bold)).frame(width: 24, alignment: .leading)
                         Menu {
                             ForEach(PipePoint.Kind.allCases, id: \.self) { k in
-                                Button { setKind(run.id, p.id, k) } label: { Label(k.title, systemImage: k.symbol) }
+                                Button { setKind(run.id, p.id, k) } label: { Label(LocalizedStringKey(k.title), systemImage: k.symbol) }
                             }
                         } label: {
-                            Label(p.kind.title, systemImage: p.kind.symbol).font(.subheadline)
+                            Label(LocalizedStringKey(p.kind.title), systemImage: p.kind.symbol).font(.subheadline)
                         }
                         Spacer()
                         let m = map(p.position)
@@ -295,7 +297,7 @@ struct PipeDetailView: View {
                     if j < segs.count {
                         let s = segs[j]
                         let st = s.status(minFall: survey.minFall)
-                        Text("↓ " + units.length(s.length) + (st == .vertical ? " vertical" : " · fall " + units.fall(s.fallPercent) + " · " + units.gradient(s.gradient)))
+                        Text(segmentText(s, st))
                             .font(.caption.monospacedDigit().weight(.semibold))
                             .foregroundStyle(PipeTracer.statusSwiftUI(st))
                     }
@@ -381,11 +383,20 @@ struct PipeDetailView: View {
         }
     }
 
+    /// "↓ 1.20 m · fall 2.0% · 1:50", or "↓ 0.80 m vertical" (plan E4: split out so each text is looked up).
+    private func segmentText(_ s: PipeSegment, _ st: PipeSegment.Status) -> String {
+        let length: String = units.length(s.length)
+        if st == .vertical { return String(localized: "↓ \(length) vertical") }
+        let fall: String = units.fall(s.fallPercent)
+        let gradient: String = units.gradient(s.gradient)
+        return String(localized: "↓ \(length) · fall \(fall) · \(gradient)")
+    }
+
     // MARK: Stats and loading
 
     private var stats: some View {
         HStack(spacing: 14) {
-            Label("\(survey.runs.count) run\(survey.runs.count == 1 ? "" : "s")", systemImage: "point.topleft.down.curvedto.point.bottomright.up")
+            Label(survey.runs.count == 1 ? "1 run" : "\(survey.runs.count) runs", systemImage: "point.topleft.down.curvedto.point.bottomright.up")
             Label(units.length(survey.totalLength), systemImage: "ruler")
             Label("\(survey.photos.count)", systemImage: "camera")
             let bad = survey.runs.flatMap { $0.segments }.filter { [.flat, .backfall].contains($0.status(minFall: survey.minFall)) }.count
@@ -404,7 +415,7 @@ struct PipeDetailView: View {
         let result = await Task.detached(priority: .userInitiated) { () -> (PipeSurvey?, SCNScene, [(SIMD2<Float>, SIMD2<Float>)], String?) in
             var survey: PipeSurvey?
             var problem: String?
-            do { survey = try PipeExport.load(f) } catch { problem = "Could not read the pipe data: \(error.localizedDescription)" }
+            do { survey = try PipeExport.load(f) } catch { problem = String(localized: "Could not read the pipe data: \(error.localizedDescription)") }
             var scene = SCNScene()
             var section: [(SIMD2<Float>, SIMD2<Float>)] = []
             let mesh = try? MeshData(contentsOf: f.appendingPathComponent(ProjectFile.mesh))
@@ -520,7 +531,8 @@ struct AlignmentView: View {
         survey.runs.flatMap { run in
             run.points.indices.map { j in
                 let p = run.points[j]
-                return Choice(id: p.id, title: "\(run.name) · point \(j + 1)" + (p.kind == .point ? "" : " (\(p.kind.title))"))
+                let kind: String = p.kind == .point ? "" : " (" + NSLocalizedString(p.kind.title, comment: "") + ")"
+                return Choice(id: p.id, title: String(localized: "\(run.name) · point \(j + 1)") + kind)
             }
         }
     }

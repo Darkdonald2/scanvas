@@ -417,6 +417,8 @@ struct JoystickView: View {
                 }
         )
         .accessibilityLabel("Joystick")
+        // Plan E4: the stick's drag maths stay left-to-right in Arabic (its corner on screen does mirror).
+        .environment(\.layoutDirection, .leftToRight)
     }
 }
 
@@ -494,7 +496,7 @@ struct PanoramaDetailView: View {
         .sheet(isPresented: $showReport) {
             NavigationStack {
                 ScrollView {
-                    Text((try? String(contentsOf: store.url("processing.txt", in: project), encoding: .utf8)) ?? "No details yet.")
+                    Text((try? String(contentsOf: store.url("processing.txt", in: project), encoding: .utf8)) ?? String(localized: "No details yet."))
                         .font(.footnote.monospaced()).frame(maxWidth: .infinity, alignment: .leading).padding()
                 }
                 .navigationTitle("Processing details").navigationBarTitleDisplayMode(.inline)
@@ -545,7 +547,7 @@ struct PanoramaDetailView: View {
             }.value
             shareFile = ShareFile(url: out)
         } catch {
-            note = "Couldn't make the smaller copy: \(error.localizedDescription)"
+            note = String(localized: "Couldn't make the smaller copy: \(error.localizedDescription)")
         }
         preparingShare = false
     }
@@ -557,7 +559,7 @@ struct PanoramaDetailView: View {
 
     private func rebuild(refine: Bool) async {
         building = true
-        step = "Stitching"
+        step = String(localized: "Stitching")
         progress = 0
         do {
             let result = try await PanoramaBuilder.build(folder: store.folder(for: project), refine: refine, name: current.name) { f, s in
@@ -568,7 +570,7 @@ struct PanoramaDetailView: View {
             store.save(p)
             load()
         } catch {
-            note = "Stitching failed: \(error.localizedDescription)"
+            note = String(localized: "Stitching failed: \(error.localizedDescription)")
         }
         building = false
     }
@@ -576,16 +578,16 @@ struct PanoramaDetailView: View {
     private func saveToPhotos() async {
         let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
         guard status == .authorized || status == .limited else {
-            note = "Scanvas isn't allowed to add photos. You can allow it in Settings › Scanvas › Photos."
+            note = String(localized: "Scanvas isn't allowed to add photos. You can allow it in Settings › Scanvas › Photos.")
             return
         }
         do {
             try await PHPhotoLibrary.shared().performChanges {
                 PHAssetCreationRequest.forAsset().addResource(with: .photo, fileURL: file, options: nil)
             }
-            note = "Saved to Photos. Apple's Photos app shows it as a flat wide picture; apps such as Google Photos and Facebook show it as a 360 photo."
+            note = String(localized: "Saved to Photos. Apple's Photos app shows it as a flat wide picture; apps such as Google Photos and Facebook show it as a 360 photo.")
         } catch {
-            note = "Couldn't save to Photos: \(error.localizedDescription)"
+            note = String(localized: "Couldn't save to Photos: \(error.localizedDescription)")
         }
     }
 }

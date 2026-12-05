@@ -108,6 +108,8 @@ struct MeasureView: View {
                     .background(.yellow, in: Capsule()).foregroundStyle(.black)
                     .position(label.0)
             }
+            // Plan E4: screen points from the AR view are physical; never mirrored in a right-to-left language.
+            .environment(\.layoutDirection, .leftToRight)
             .ignoresSafeArea()
             Circle().stroke(model.aim == nil ? Color.red : Color.white, lineWidth: 2).frame(width: 22, height: 22)
             Circle().fill(.white).frame(width: 4, height: 4)
@@ -117,7 +119,7 @@ struct MeasureView: View {
                     Button("Close") { model.stop(); dismiss() }.buttonStyle(.bordered).tint(.white)
                     Spacer()
                     if model.points.count > 1 {
-                        Text("Total " + units.length(model.total)).font(.callout.weight(.semibold))
+                        Text("Total \(units.length(model.total))").font(.callout.weight(.semibold))
                             .padding(.horizontal, 12).padding(.vertical, 6).background(.ultraThinMaterial, in: Capsule())
                     }
                 }

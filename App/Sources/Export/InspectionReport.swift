@@ -120,9 +120,9 @@ enum InspectionReport {
     static func write(project: ScanProject, folder: URL, units: UnitSystem, to url: URL,
                       progress: @escaping (String) -> Void) throws {
         let notes = PinnedNoteFile.load(folder.appendingPathComponent(ProjectFile.pinnedNotes))
-        progress("Reading the scan…")
+        progress(String(localized: "Reading the scan…"))
         let facts = Self.facts(kind: project.kind, folder: folder)
-        progress("Preparing the model pictures…")
+        progress(String(localized: "Preparing the model pictures…"))
         let scene = Self.scene(kind: project.kind, folder: folder)
         let sceneBounds = scene.flatMap { modelBounds($0) }
         let pinPoints: [SIMD3<Float>] = notes.map { $0.position }
@@ -144,17 +144,17 @@ enum InspectionReport {
             let doc = ReportPDF(ctx: ctx, title: project.name)
             let input = ReportInput(project: project, folder: folder, units: units, notes: notes, pins: pins,
                                     facts: facts, bounds: bounds, renderer: renderer)
-            progress("Rendering the overview…")
+            progress(String(localized: "Rendering the overview…"))
             cover(doc, input)
             summary(doc, input)
             overview(doc, input)
             for (i, n) in notes.enumerated() {
-                progress("Note \(i + 1) of \(notes.count)…")
+                progress(String(localized: "Note \(i + 1) of \(notes.count)…"))
                 autoreleasepool {
                     noteBlock(doc, input, note: n, number: i + 1)
                 }
             }
-            progress("Measurements and quantities…")
+            progress(String(localized: "Measurements and quantities…"))
             measurements(doc, input)
             quantities(doc, input)
         }

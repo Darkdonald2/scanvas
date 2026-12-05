@@ -5,3 +5,4 @@ App/Resources/Info.plist
 DerivedData/
 .DS_Store
 xcuserdata/
+__pycache__/

@@ -36,27 +36,28 @@ enum ScanQuantities {
 
     /// The short list shown on the project page.
     func items(_ units: UnitSystem) -> [Item] {
-        let na = "not available"
+        let na = String(localized: "not available")
         switch self {
         case .room(let q):
             return [
-                Item(name: "Floor area", value: q.floorArea.map { units.area($0) } ?? na),
-                Item(name: "Wall area", value: units.area(q.wallNetArea)),
-                Item(name: "Ceiling height", value: q.ceilingHeight.map { units.length($0) } ?? na),
-                Item(name: "Volume", value: q.volume.map { units.volume($0) } ?? na),
+                Item(name: String(localized: "Floor area"), value: q.floorArea.map { units.area($0) } ?? na),
+                Item(name: String(localized: "Wall area"), value: units.area(q.wallNetArea)),
+                Item(name: String(localized: "Ceiling height"), value: q.ceilingHeight.map { units.length($0) } ?? na),
+                Item(name: String(localized: "Volume"), value: q.volume.map { units.volume($0) } ?? na),
             ]
         case .space(let q):
             var list = [
-                Item(name: "Floor area, approximate", value: q.floorArea.map { units.area($0) } ?? na),
-                Item(name: "Ceiling height, approximate", value: q.ceilingHeight.map { units.length($0) } ?? na),
+                Item(name: String(localized: "Floor area, approximate"), value: q.floorArea.map { units.area($0) } ?? na),
+                Item(name: String(localized: "Ceiling height, approximate"), value: q.ceilingHeight.map { units.length($0) } ?? na),
             ]
             if let v = q.volume {
-                list.append(Item(name: "Volume, approximate", value: units.volume(v)))
+                list.append(Item(name: String(localized: "Volume, approximate"), value: units.volume(v)))
             } else if let e = q.volumeEstimate {
-                list.append(Item(name: "Volume estimate (floor × height), approximate", value: units.volume(e)))
+                list.append(Item(name: String(localized: "Volume estimate (floor × height), approximate"), value: units.volume(e)))
             } else {
-                let reason: String = q.volumeNote ?? SpaceQuantities.openingsNote
-                list.append(Item(name: "Volume, approximate", value: "not available: " + reason))
+                // Plan E4: the note stays English in the model (exports use it); it is looked up for the screen.
+                let reason: String = NSLocalizedString(q.volumeNote ?? SpaceQuantities.openingsNote, comment: "")
+                list.append(Item(name: String(localized: "Volume, approximate"), value: String(localized: "not available: \(reason)")))
             }
             return list
         }
@@ -145,19 +146,19 @@ struct QuantitiesSheet: View {
     }
 
     private func value(_ v: Float?, _ format: (Float) -> String) -> String {
-        v.map(format) ?? "not available"
+        v.map(format) ?? String(localized: "not available")
     }
 
     private func roomFooter(_ q: RoomQuantities) -> String {
-        let base = "From the room plan. Wall area is one face of each wall, less doors, windows and openings. Volume is floor area × ceiling height."
+        let base = String(localized: "From the room plan. Wall area is one face of each wall, less doors, windows and openings. Volume is floor area × ceiling height.")
         guard let note = q.floorNote else { return base }
-        return note + ". " + base
+        return NSLocalizedString(note, comment: "") + ". " + base
     }
 
     private func wallDetail(_ w: RoomQuantities.Wall) -> String {
         var text: String = units.length(w.length) + " × " + units.length(w.height)
-        if w.openingCount == 1 { text += " · 1 opening" }
-        if w.openingCount > 1 { text += " · \(w.openingCount) openings" }
+        if w.openingCount == 1 { text += String(localized: " · 1 opening") }
+        if w.openingCount > 1 { text += String(localized: " · \(w.openingCount) openings") }
         return text
     }
 
@@ -190,8 +191,8 @@ struct QuantitiesSheet: View {
 
     private func volumeText(_ q: SpaceQuantities) -> String {
         if let v = q.volume { return units.volume(v) }
-        let reason: String = q.volumeNote ?? SpaceQuantities.openingsNote
-        return "not available: " + reason
+        let reason: String = NSLocalizedString(q.volumeNote ?? SpaceQuantities.openingsNote, comment: "")
+        return String(localized: "not available: \(reason)")
     }
 
     @ViewBuilder private func spaceRows(_ q: SpaceQuantities) -> some View {

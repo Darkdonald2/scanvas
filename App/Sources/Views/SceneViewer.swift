@@ -715,6 +715,8 @@ struct Joystick: View {
                 withAnimation(.spring(duration: 0.2)) { knob = .zero }
                 value = .zero
             })
+        // Plan E4: the drag maths stay left-to-right in Arabic.
+        .environment(\.layoutDirection, .leftToRight)
     }
 }
 
@@ -750,6 +752,7 @@ struct LiftStick: View {
                 withAnimation(.spring(duration: 0.2)) { knob = 0 }
                 value = 0
             })
+        .environment(\.layoutDirection, .leftToRight)
     }
 }
 

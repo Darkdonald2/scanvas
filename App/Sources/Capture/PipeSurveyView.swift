@@ -44,6 +44,8 @@ struct PipeSurveyView: View {
                         .position(l.point)
                 }
             }
+            // Plan E4: screen points from the AR view are physical; never mirrored in a right-to-left language.
+            .environment(\.layoutDirection, .leftToRight)
             .ignoresSafeArea()
             .allowsHitTesting(false)
 
@@ -134,7 +136,7 @@ struct PipeSurveyView: View {
             Section("New run") {
                 ForEach(0..<PipeSystem.presets.count, id: \.self) { i in
                     let p = PipeSystem.presets[i]
-                    Button("\(p.code) · \(p.name)") { tracer.newRun(system: p.code) }
+                    Button(p.code + " · " + NSLocalizedString(p.name, comment: "")) { tracer.newRun(system: p.code) }
                 }
             }
             if tracer.survey.runs.count > 1 {
@@ -194,7 +196,7 @@ struct PipeSurveyView: View {
                     if st == .vertical {
                         Text("Vertical drop").font(.subheadline.weight(.semibold))
                     } else {
-                        Text("Fall " + units.fall(h.segmentFall ?? 0)).font(.subheadline.weight(.semibold).monospacedDigit())
+                        Text("Fall \(units.fall(h.segmentFall ?? 0))").font(.subheadline.weight(.semibold).monospacedDigit())
                         Text(units.gradient(h.segmentGradient)).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -206,9 +208,9 @@ struct PipeSurveyView: View {
             HStack(spacing: 10) {
                 Circle().fill(h.hasAim ? (h.steady ? Color.green : Color.yellow) : Color.red).frame(width: 8, height: 8)
                 if h.hasAim {
-                    Text(units.length(h.distance) + " away").foregroundStyle(h.distance > 3.5 ? Color.orange : Color.primary)
-                    if let f = h.aboveFloor { Text("↑ " + units.length(f) + " above floor") }
-                    if let c = h.belowCeiling, c > -0.05 { Text(units.length(max(0, c)) + " below soffit") }
+                    Text("\(units.length(h.distance)) away").foregroundStyle(h.distance > 3.5 ? Color.orange : Color.primary)
+                    if let f = h.aboveFloor { Text("↑ \(units.length(f)) above floor") }
+                    if let c = h.belowCeiling, c > -0.05 { Text("\(units.length(max(0, c))) below soffit") }
                 } else {
                     Text("No LiDAR reading. Move closer.")
                 }
@@ -218,7 +220,7 @@ struct PipeSurveyView: View {
             HStack {
                 Text("\(tracer.run.name): \(units.length(h.runLength)) · \(tracer.run.points.count) points")
                 Spacer()
-                Text("\(tracer.survey.runs.count) run\(tracer.survey.runs.count == 1 ? "" : "s") · \(units.length(tracer.survey.totalLength))")
+                Text(tracer.survey.runs.count == 1 ? "1 run · \(units.length(tracer.survey.totalLength))" : "\(tracer.survey.runs.count) runs · \(units.length(tracer.survey.totalLength))")
             }
             .font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
             if h.hasAim && h.distance > 3.5 {
@@ -236,12 +238,12 @@ struct PipeSurveyView: View {
             Spacer()
             Menu {
                 ForEach(PipePoint.Kind.allCases, id: \.self) { k in
-                    Button { tracer.kind = k } label: { Label(k.title, systemImage: k.symbol) }
+                    Button { tracer.kind = k } label: { Label(LocalizedStringKey(k.title), systemImage: k.symbol) }
                 }
             } label: {
                 VStack(spacing: 2) {
                     Image(systemName: tracer.kind.symbol).font(.title3)
-                    Text(tracer.kind.title).font(.caption2).lineLimit(1)
+                    Text(LocalizedStringKey(tracer.kind.title)).font(.caption2).lineLimit(1)
                 }
                 .frame(width: 72, height: 56)
                 .background(Color(white: 0.15).opacity(0.85), in: RoundedRectangle(cornerRadius: 12))
@@ -291,10 +293,10 @@ struct PipeSurveyView: View {
 
     private func statusText(_ s: PipeSegment.Status) -> String {
         switch s {
-        case .good: return "GOOD FALL"
-        case .flat: return "TOO FLAT"
-        case .backfall: return "BACK-FALL"
-        case .vertical: return "VERTICAL"
+        case .good: return String(localized: "GOOD FALL")
+        case .flat: return String(localized: "TOO FLAT")
+        case .backfall: return String(localized: "BACK-FALL")
+        case .vertical: return String(localized: "VERTICAL")
         }
     }
 
@@ -333,7 +335,7 @@ struct PipeSurveyView: View {
 
     private func finish() {
         saving = true
-        status = "Collecting scan…"
+        status = String(localized: "Collecting scan…")
         let collected = scanner.collectMesh()
         scanner.stop()
         tracer.flushPhotos()
@@ -355,7 +357,7 @@ struct PipeSurveyView: View {
                 Task { @MainActor in status = text; progress = value }
             }
             if let raw = scanner.raw {
-                report("Saving raw capture…", 0.005)
+                report(String(localized: "Saving raw capture…"), 0.005)
                 raw.finish(anchors: scanner.anchorTransforms(), poseAnchors: scanner.poseAnchorTransforms(), mesh: collected, kind: "pipe")
             }
             do {

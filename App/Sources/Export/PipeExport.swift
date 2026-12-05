@@ -86,12 +86,12 @@ enum PipeExport {
         let survey = try load(folder)
         var mesh = try? MeshData(contentsOf: folder.appendingPathComponent(ProjectFile.mesh))
         if options.simplify > 0, let m = mesh {
-            progress("Simplifying mesh…")
+            progress(String(localized: "Simplifying mesh…"))
             mesh = m.simplified(cell: options.simplify)
         }
         var section: [(SIMD2<Float>, SIMD2<Float>)] = []
         if let mesh, !formats.isDisjoint(with: [.pipeDXF, .pipeReport, .pipePNG]) {
-            progress("Cutting plan section…")
+            progress(String(localized: "Cutting plan section…"))
             section = mesh.section(atHeight: options.sectionHeight, floor: survey.floorY)
         }
         let drawing = PipeDrawing(survey: survey, background: section, title: project.name, units: options.displayUnits)
@@ -103,7 +103,7 @@ enum PipeExport {
         for format in ExportFormat.allCases where formats.contains(format) {
             let url = outDir.appendingPathComponent(safeName + format.suffix + "." + format.fileExtension)
             try? fm.removeItem(at: url)
-            progress("Writing \(format.title)…")
+            progress(String(localized: "Writing \(format.title)…"))
             switch format {
             case .pipeReport:
                 try report(survey, drawing: drawing, folder: folder, title: project.name, units: options.displayUnits, to: url)

@@ -112,7 +112,7 @@ struct WelcomeGuideView: View {
         }
     }
 
-    private func guidePage<Content: View>(title: String, symbol: String, @ViewBuilder content: () -> Content) -> some View {
+    private func guidePage<Content: View>(title: LocalizedStringKey, symbol: String, @ViewBuilder content: () -> Content) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 Image(systemName: symbol).font(.system(size: 40)).foregroundStyle(Color.accentColor)
@@ -127,7 +127,7 @@ struct WelcomeGuideView: View {
         }
     }
 
-    private func row(symbol: String, color: Color, title: String, text: String) -> some View {
+    private func row(symbol: String, color: Color, title: LocalizedStringKey, text: LocalizedStringKey) -> some View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: symbol).font(.title3).foregroundStyle(color).frame(width: 28)
             VStack(alignment: .leading, spacing: 2) {
@@ -141,10 +141,10 @@ struct WelcomeGuideView: View {
 /// One line per mode for the guide (icons and colours match the home tiles).
 private struct GuideMode: Identifiable {
     var mode: CaptureMode
-    var title: String
+    var title: LocalizedStringKey
     var icon: String
     var color: Color
-    var line: String
+    var line: LocalizedStringKey
     var id: String { mode.rawValue }
 
     static let all: [GuideMode] = [

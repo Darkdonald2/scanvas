@@ -153,7 +153,7 @@ enum StudioTransfer {
         let typed = computer.host
         let resolved = await Task.detached { LocalAddress.connectableHost(typed) }.value
         guard let host = resolved else {
-            throw SendError(message: "Couldn't find \(typed) on this network. Type the computer's IP address shown in Scanvas Studio instead.")
+            throw SendError(message: String(localized: "Couldn't find \(typed) on this network. Type the computer's IP address shown in Scanvas Studio instead."))
         }
         let base = "http://\(host):\(computer.port)"
         var hello = URLRequest(url: URL(string: base + "/hello")!)
@@ -206,8 +206,8 @@ enum StudioTransfer {
 
     private static func check(_ response: URLResponse) throws {
         guard let http = response as? HTTPURLResponse else { return }
-        if http.statusCode == 403 { throw SendError(message: "Wrong pairing code. Type the code shown in Scanvas Studio.", refused: true) }
-        if http.statusCode >= 400 { throw SendError(message: "The computer refused the file (error \(http.statusCode)).") }
+        if http.statusCode == 403 { throw SendError(message: String(localized: "Wrong pairing code. Type the code shown in Scanvas Studio."), refused: true) }
+        if http.statusCode >= 400 { throw SendError(message: String(localized: "The computer refused the file (error \(http.statusCode)).")) }
     }
 }
 
@@ -226,22 +226,22 @@ final class StudioSender: ObservableObject {
     func send(_ package: RawPackage, to computer: StudioComputer, code: String) {
         guard !sending else { return }
         sending = true; done = false; error = nil; progress = 0
-        status = "Connecting…"
+        status = String(localized: "Connecting…")
         task = Task {
             do {
                 _ = try await StudioTransfer.send(package, to: computer, code: code) { [weak self] p in
                     guard let self else { return }
-                    self.status = "Sending \(p.file) of \(p.files)…"
+                    self.status = String(localized: "Sending \(p.file) of \(p.files)…")
                     self.progress = p.fraction
                 }
-                status = "Sent. Scanvas Studio is processing it now."
+                status = String(localized: "Sent. Scanvas Studio is processing it now.")
                 done = true
             } catch is CancellationError {
-                status = "Cancelled"
+                status = String(localized: "Cancelled")
             } catch let e as SendError {
                 error = e.message
             } catch {
-                self.error = "Couldn't reach the computer: \(error.localizedDescription). Check both are on the same Wi-Fi and Scanvas Studio is open."
+                self.error = String(localized: "Couldn't reach the computer: \(error.localizedDescription). Check both are on the same Wi-Fi and Scanvas Studio is open.")
             }
             sending = false
         }
