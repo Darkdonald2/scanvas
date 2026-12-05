@@ -187,6 +187,21 @@ to `main` trigger the builds. Studio-only changes don't rebuild the ipa.
 
 ## 8. Recent fixes (newest first)
 
+- **F3 compare two scans (PR #33) and E4 Arabic interface (PR #34)** (5 December 2026; not run on a phone).
+  - *Compare*: Space scan ⋯ › Compare with another scan…; the page's scan is coloured by distance to the picked
+    one (green < 2 cm, amber 2 to 5 cm, red beyond or new, grey where the first never reached).
+    `Process/ScanCompare.swift` (floor height, wall-direction histogram, plan cross-correlation, then ICP; an
+    ambiguous result is "uncertain" and opens a 3-point hand alignment), `Views/CompareUI.swift`. The grid and
+    solver moved from `CameraRefiner` to `Process/SurfaceIndex.swift` (bit-identical, checked by
+    `Tests/ScanCompare`). Tested only on synthetic rooms; real pairs drift between sessions.
+  - *Arabic*: `App/Resources/Localizable.xcstrings` (859 keys, machine-made, needs a native speaker's review)
+    and `ar.lproj`/`en.lproj` `InfoPlist.strings`. Regenerate with `python3 Tests/Localization/make_catalog.py`
+    (Arabic text and glossary in `Tests/Localization/ar.py`; it fails if a new key has no Arabic). New
+    user-facing strings: literals in `Text`/`Button`/`Label` are picked up; `String` values need
+    `String(localized:)`, or `NSLocalizedString` in files compiled into the command-line tests. Exports,
+    processing.txt, saved summaries, default names, the web tour viewer and the privacy page stay English.
+    Maps, spot guide, reticle, joystick maths, AR labels and the floor plan are forced left-to-right. Check by
+    setting iPhone Settings › Scanvas › Language › Arabic.
 - **Plan execution, 5 December 2026 (PRs #14 to #31).** Built by parallel agents, each reviewed before merge;
   **none of it has been run on a phone**. `PLAN.md` marks what is done. Backup of the last phone-tested app:
   branch `backup/before-plan`, release `app-2026.11.30-b57`, TestFlight build 11. Summary by area (details are

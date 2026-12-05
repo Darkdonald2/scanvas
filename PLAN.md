@@ -245,7 +245,7 @@ Files: `Panorama/PanoramaCapture.swift`, `Panorama/PanoramaStitcher.swift`.
 - From `ARFrame.lightEstimate.ambientIntensity`: below about 150 lumens show "Too dark for good photos" with a
   torch button (`AVCaptureDevice.torchMode` on `configurableCaptureDeviceForPrimaryCamera`). In Space, 360 and Tour.
 
-### E4. Arabic interface
+### E4. Arabic interface (done, PR #34)
 - Move user-facing strings to a String Catalog (`Localizable.xcstrings`), add `ar`. SwiftUI mirrors layout
   automatically; check custom drawing that assumes left-to-right (`TourMap`, `SpotGuide`, joystick position).
   Do this late in the phase so earlier WPs do not churn the strings. Numbers and units stay Western digits.
@@ -267,7 +267,7 @@ Files: `Panorama/PanoramaCapture.swift`, `Panorama/PanoramaStitcher.swift`.
   measurements and D2 quantities. Add as export format `inspectionPDF`.
 - **Checkpoint**: owner makes a report from a real scan.
 
-### F3. Compare two scans
+### F3. Compare two scans (done, PR #33)
 - Pick two Space scans. Align: coarse by matching floor planes and gravity, then point-to-plane ICP reusing
   the grid/ICP code in `CameraRefiner.swift` (extract the shared parts; do not copy). Colour scan B's vertices
   by distance to scan A: green < 2 cm, amber < 5 cm, red beyond, grey where A has no surface within 30 cm.
