@@ -3,7 +3,7 @@ import Foundation
 enum UnitSystem: String, CaseIterable, Identifiable {
     case metric, imperial
     var id: String { rawValue }
-    var title: String { self == .metric ? "Metric (m)" : "Imperial (ft/in)" }
+    var title: String { self == .metric ? String(localized: "Metric (m)") : String(localized: "Imperial (ft/in)") }
 
     static var current: UnitSystem {
         UnitSystem(rawValue: UserDefaults.standard.string(forKey: "units") ?? "") ?? .metric
@@ -41,7 +41,8 @@ enum UnitSystem: String, CaseIterable, Identifiable {
 enum CADUnit: String, CaseIterable, Identifiable {
     case millimetres, centimetres, metres, inches, feet
     var id: String { rawValue }
-    var title: String { rawValue.capitalized }
+    /// Plan E4: looked up in Localizable by its English name (Millimetres, Centimetres, Metres, Inches, Feet).
+    var title: String { NSLocalizedString(rawValue.capitalized, comment: "") }
 
     /// Multiply metres by this to get the unit.
     var scale: Float {

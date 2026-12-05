@@ -65,14 +65,14 @@ struct CoverageShares: Equatable {
 
     /// One line saying what to do about it.
     var verdict: String {
-        if totalArea <= 0 { return "Nothing to judge yet." }
+        if totalArea <= 0 { return NSLocalizedString("Nothing to judge yet.", comment: "") }
         if none >= FinishCheckLimits.maxNotPhotographed {
-            return "Some surfaces have no photo yet and will look blurry. Walk past the clear areas with the phone pointed at them."
+            return NSLocalizedString("Some surfaces have no photo yet and will look blurry. Walk past the clear areas with the phone pointed at them.", comment: "")
         }
         if weak + none >= FinishCheckLimits.maxWeakOrNot {
-            return "Much of the surface is only weakly photographed. Go closer to the amber areas and face them."
+            return NSLocalizedString("Much of the surface is only weakly photographed. Go closer to the amber areas and face them.", comment: "")
         }
-        return "Coverage looks good."
+        return NSLocalizedString("Coverage looks good.", comment: "")
     }
 }
 

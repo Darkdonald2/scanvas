@@ -77,7 +77,7 @@ struct RoomScanView: View {
                         .buttonStyle(.bordered).tint(.white)
                     Spacer()
                     if !controller.rooms.isEmpty {
-                        Text("\(controller.rooms.count) room\(controller.rooms.count == 1 ? "" : "s") captured")
+                        Text(controller.rooms.count == 1 ? "1 room captured" : "\(controller.rooms.count) rooms captured")
                             .font(.footnote.weight(.semibold))
                             .padding(.horizontal, 10).padding(.vertical, 6)
                             .background(.ultraThinMaterial, in: Capsule())
@@ -160,7 +160,7 @@ struct RoomScanView: View {
                 dismiss()
             } catch {
                 saving = false
-                controller.errorMessage = "Could not save: \(error.localizedDescription)"
+                controller.errorMessage = String(localized: "Could not save: \(error.localizedDescription)")
             }
         }
     }

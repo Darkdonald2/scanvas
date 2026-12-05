@@ -232,7 +232,7 @@ final class PanoramaCaptureModel: NSObject, ObservableObject, ARSessionDelegate 
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         } catch {
-            errorMessage = "Couldn't make a folder for the photos: \(error.localizedDescription)"
+            errorMessage = String(localized: "Couldn't make a folder for the photos: \(error.localizedDescription)")
             return
         }
         runSession()
@@ -416,7 +416,7 @@ final class PanoramaCaptureModel: NSObject, ObservableObject, ARSessionDelegate 
     func session(_ session: ARSession, didFailWithError error: Error) {
         DispatchQueue.main.async {
             self.endDarkStep()
-            self.errorMessage = "The camera stopped: \(error.localizedDescription)"
+            self.errorMessage = String(localized: "The camera stopped: \(error.localizedDescription)")
         }
     }
 
@@ -683,18 +683,18 @@ final class PanoramaCaptureModel: NSObject, ObservableObject, ARSessionDelegate 
 /// The on-screen guidance shared by the 360 photo and tour capture screens.
 enum PanoGuide {
     static func message(_ model: PanoramaCaptureModel) -> String {
-        if !model.started { return dark(model) ? darkMessage : "Hold the phone upright and move it a little to start" }
-        if model.moved { return "Bring the phone back to the spot: move the dot into the ring" }
-        if model.tooFast { return "Turn more slowly" }
+        if !model.started { return dark(model) ? darkMessage : String(localized: "Hold the phone upright and move it a little to start") }
+        if model.moved { return String(localized: "Bring the phone back to the spot: move the dot into the ring") }
+        if model.tooFast { return String(localized: "Turn more slowly") }
         if dark(model) && !model.allDone { return darkMessage }
-        if model.allDone { return "All done" }
-        if model.arrow != nil { return "Turn toward the yellow dot" }
-        if model.shotsTaken == 0 { return "Put the yellow dot in the circle and hold still" }
-        return "Next dot. Turn around your phone, not your body, for the best result"
+        if model.allDone { return String(localized: "All done") }
+        if model.arrow != nil { return String(localized: "Turn toward the yellow dot") }
+        if model.shotsTaken == 0 { return String(localized: "Put the yellow dot in the circle and hold still") }
+        return String(localized: "Next dot. Turn around your phone, not your body, for the best result")
     }
 
     /// Plan E3: shown in the guide message while it's too dark and the torch is off.
-    static let darkMessage = "Too dark for good photos"
+    static let darkMessage = String(localized: "Too dark for good photos")
     static func dark(_ model: PanoramaCaptureModel) -> Bool { model.tooDark && !model.torchOn }
 
     /// The torch switch beside the guide message: shown while it's too dark, and kept while the torch is on.
@@ -720,6 +720,8 @@ enum PanoGuide {
                 }
             }
             .allowsHitTesting(false)
+            // Plan E4: the arrow's angle is physical; never mirrored in a right-to-left language.
+            .environment(\.layoutDirection, .leftToRight)
         }
     }
 }
@@ -729,6 +731,14 @@ enum PanoGuide {
 struct SpotGuide: View {
     @ObservedObject var model: PanoramaCaptureModel
     private let range: Float = 0.3      // metres from the centre to the edge
+
+    /// The line under the guide (plan E4: a function, so each text is looked up in Localizable).
+    private func spotText(_ unset: Bool, _ all: Float) -> String {
+        if unset { return String(localized: "Spot set by first photo") }
+        if all < 0.08 { return String(localized: "On the spot") }
+        let cm: Int = Int((all * 100).rounded())
+        return String(localized: "\(cm) cm off")
+    }
 
     var body: some View {
         let o = model.spotOffset
@@ -765,7 +775,10 @@ struct SpotGuide: View {
                 }
                 .frame(width: 18, height: 96)
             }
-            Text(o == nil ? "Spot set by first photo" : (all < 0.08 ? "On the spot" : "\(Int((all * 100).rounded())) cm off"))
+            // Plan E4: the dot moves right when the phone moves right, in every language; the height bar stays on
+            // the right.
+            .environment(\.layoutDirection, .leftToRight)
+            Text(spotText(o == nil, all))
                 .font(.caption2.weight(.semibold).monospacedDigit()).foregroundStyle(tint)
         }
         .padding(8)
@@ -787,7 +800,7 @@ struct PanoramaCaptureView: View {
     @StateObject private var model: PanoramaCaptureModel
     @State private var building = false
     @State private var progress = 0.0
-    @State private var step = "Stitching"
+    @State private var step = String(localized: "Stitching")
     /// Kept as state, like TourCaptureView's: the home screen makes a new project value (with a new id) every time
     /// it redraws (for example after `store.save`), and this capture must stay with the one it started with.
     @State private var project: ScanProject
@@ -860,7 +873,7 @@ struct PanoramaCaptureView: View {
     private func finish() {
         guard !building, model.shotsTaken >= 4 else { return }
         building = true
-        step = "Saving the last photo"
+        step = String(localized: "Saving the last photo")
         Task { @MainActor in
             // Wait for the last photo to be written.
             for _ in 0..<50 where model.isSaving { try? await Task.sleep(nanoseconds: 100_000_000) }
@@ -876,7 +889,7 @@ struct PanoramaCaptureView: View {
                 dismiss()
             } catch {
                 building = false
-                model.errorMessage = "Stitching failed: \(error.localizedDescription). The photos are kept; you can try again from the scan's page."
+                model.errorMessage = String(localized: "Stitching failed: \(error.localizedDescription). The photos are kept; you can try again from the scan's page.")
                 p.summary = "360° · \(model.savedShots) photos · not stitched yet"
                 store.save(p)
             }
@@ -947,7 +960,7 @@ enum PanoramaBuilder {
         }
         ProcessingMonitor.stage("360: stitching \(capture.shots.count) photos")
         let out = try PanoramaStitcher.stitch(folder: shots, shots: capture.shots, options: options, progress: progress)
-        progress(0.98, "Saving")
+        progress(0.98, String(localized: "Saving"))
         try PanoramaStitcher.writeJPEG(out.image, to: file)
         return (out.image, Result(width: width, report: out.report))
     }

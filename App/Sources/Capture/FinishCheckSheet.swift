@@ -54,7 +54,7 @@ struct FinishCheckSheet: View {
         }
     }
 
-    private func row<S: View>(_ swatch: S, _ text: String) -> some View {
+    private func row<S: View>(_ swatch: S, _ text: LocalizedStringKey) -> some View {
         HStack(spacing: 8) {
             swatch.frame(width: 12, height: 12)
             Text(text)

@@ -145,7 +145,7 @@ enum TourBuilder {
             for (n, i) in todo.enumerated() {
                 let stop = tour.stops[i]
                 let dir = folder.appendingPathComponent(stop.folderName, isDirectory: true)
-                let label = "Stop \(n + 1) of \(todo.count)"
+                let label = String(localized: "Stop \(n + 1) of \(todo.count)")
                 autoreleasepool {
                     do {
                         // Every stop is laid out on the same axes (the middle of the picture faces ARKit's -z),
@@ -287,6 +287,8 @@ struct TourMap: View {
             if floorCount > 1 { floorSwitch }
         }
         .onChange(of: floor) { _, _ in chosenFloor = nil }
+        // Plan E4: map geometry, touches and the floor switch's corner stay as they are in a right-to-left language.
+        .environment(\.layoutDirection, .leftToRight)
     }
 
     /// The walked paths (or, without any, a line through the stops in order) of the floor shown.
@@ -451,7 +453,7 @@ struct TourCaptureView: View {
     @State private var nextID = 0
     @State private var currentID = 0
     @State private var progress = 0.0
-    @State private var step = "Stitching"
+    @State private var step = String(localized: "Stitching")
     @State private var confirmCancel = false
     @State private var ending = false
     /// Set while finish() saves the world map, before stitching starts.
@@ -574,13 +576,13 @@ struct TourCaptureView: View {
     }
 
     private var counter: String {
-        if phase == .capturing { return "\(model.shotsTaken) of \(model.targets.count)" }
-        if adding { return "\(tour.stops.count) stops · \(newCount) new" }
-        return "\(tour.stops.count) stops"
+        if phase == .capturing { return String(localized: "\(model.shotsTaken) of \(model.targets.count)") }
+        if adding { return String(localized: "\(tour.stops.count) stops · \(newCount) new") }
+        return String(localized: "\(tour.stops.count) stops")
     }
 
     private var cancelQuestion: String {
-        adding ? "Discard the \(newCount) new stops? The tour goes back to how it was." : "Discard this tour and its \(tour.stops.count) stops?"
+        adding ? String(localized: "Discard the \(newCount) new stops? The tour goes back to how it was.") : String(localized: "Discard this tour and its \(tour.stops.count) stops?")
     }
 
     /// The live map: the tour in tour coordinates, the phone converted into them, one floor at a time.
@@ -628,21 +630,21 @@ struct TourCaptureView: View {
 
     private var message: String {
         if phase == .capturing { return PanoGuide.message(model) }
-        if saving { return "Finishing…" }
+        if saving { return String(localized: "Finishing…") }
         if PanoGuide.dark(model) { return PanoGuide.darkMessage }
         if phase == .finding {
-            return "Looking for where you were when this tour was captured. Point the phone at a part of it you captured before."
+            return String(localized: "Looking for where you were when this tour was captured. Point the phone at a part of it you captured before.")
         }
-        if !model.tracking { return "Move the phone around a little so it can work out where it is" }
+        if !model.tracking { return String(localized: "Move the phone around a little so it can work out where it is") }
         if phase == .locating { return locatingMessage }
         if adding && newCount == 0 {
             if relocalised {
-                return "Found where you are from the last capture. Check the ring on the map is where you stand, then walk to the first new spot and capture."
+                return String(localized: "Found where you are from the last capture. Check the ring on the map is where you stand, then walk to the first new spot and capture.")
             }
-            return "Walk to the first new spot, then capture. The way you walk from the stop you stood on links the new stops to the tour."
+            return String(localized: "Walk to the first new spot, then capture. The way you walk from the stop you stood on links the new stops to the tour.")
         }
-        if tour.stops.isEmpty { return "Stand where you want the first 360, then tap Capture 360 here" }
-        return "Walk to the next spot, then capture again. A stop every few steps, and one in each doorway, makes the tour easy to walk through."
+        if tour.stops.isEmpty { return String(localized: "Stand where you want the first 360, then tap Capture 360 here") }
+        return String(localized: "Walk to the next spot, then capture again. A stop every few steps, and one in each doorway, makes the tour easy to walk through.")
     }
 
     private var refNumber: Int {
@@ -652,9 +654,9 @@ struct TourCaptureView: View {
 
     private var locatingMessage: String {
         if refImage == nil && refLoaded {
-            return "Stand exactly where stop \(refNumber) was taken, facing the way you faced the first time, then tap I'm here."
+            return String(localized: "Stand exactly where stop \(refNumber) was taken, facing the way you faced the first time, then tap I'm here.")
         }
-        return "Stand exactly where stop \(refNumber) was taken and point the phone so the cross sits on the same thing as the cross in the picture. Then tap I'm here."
+        return String(localized: "Stand exactly where stop \(refNumber) was taken and point the phone so the cross sits on the same thing as the cross in the picture. Then tap I'm here.")
     }
 
     /// The facing step (shared with Retake), with a choice of stop.
@@ -724,7 +726,7 @@ struct TourCaptureView: View {
 
     private func startAdding() {
         guard let loaded = Tour.load(folder), !loaded.stops.isEmpty else {
-            model.errorMessage = "The tour file couldn't be read, so no stops can be added. Tap Cancel."
+            model.errorMessage = String(localized: "The tour file couldn't be read, so no stops can be added. Tap Cancel.")
             phase = .locating
             return
         }
@@ -822,7 +824,7 @@ struct TourCaptureView: View {
         guard let id = refID, let stop = tour.stops.first(where: { $0.id == id }) else { return }
         guard let frame = model.arView.session.currentFrame, case .normal = frame.camera.trackingState,
               let heading = model.currentHeading() else {
-            model.errorMessage = "Hold the phone upright, pointing at the view in the picture, then tap I'm here."
+            model.errorMessage = String(localized: "Hold the phone upright, pointing at the view in the picture, then tap I'm here.")
             return
         }
         let t = frame.camera.transform
@@ -967,12 +969,12 @@ struct TourCaptureView: View {
             // Plan B5: the world map, taken while the session still runs. It never holds up or fails the tour.
             var mapNote = ""
             if Tour.worldMapOn {
-                step = "Saving the map for adding stops later"
+                step = String(localized: "Saving the map for adding stops later")
                 mapNote = await TourWorldMap.save(from: model.arView.session, alignment: mapAlignment, folder: folder)
             }
             model.stop()
             phase = .building
-            step = "Stitching"
+            step = String(localized: "Stitching")
             let outcome = await TourBuilder.stitchAll(folder: folder) { f, s in
                 Task { @MainActor in progress = f; step = s }
             }
@@ -1198,7 +1200,7 @@ struct TourDetailView: View {
     /// The Retake / Delete dialogs and the retake screen, kept out of `viewer` so neither expression gets long.
     private func withStopEditing<V: View>(_ content: V) -> some View {
         content
-            .confirmationDialog(stopActions.map { "Stop \($0 + 1)" } ?? "Stop",
+            .confirmationDialog(stopActions.map { String(localized: "Stop \($0 + 1)") } ?? String(localized: "Stop"),
                                 isPresented: Binding(get: { stopActions != nil }, set: { if !$0 { stopActions = nil } }),
                                 titleVisibility: .visible, presenting: stopActions) { index in
                 Button("Retake") { requestRetake(index) }
@@ -1213,7 +1215,7 @@ struct TourDetailView: View {
                 Text(nav.tour.stops.count > 1 ? "Take this stop's 360 again, or remove it from the tour."
                                               : "This is the tour's only stop. To remove it, delete the whole tour from the home screen.")
             }
-            .confirmationDialog(deleteStop.map { "Delete stop \($0 + 1)?" } ?? "Delete stop?",
+            .confirmationDialog(deleteStop.map { String(localized: "Delete stop \($0 + 1)?") } ?? String(localized: "Delete stop?"),
                                 isPresented: Binding(get: { deleteStop != nil }, set: { if !$0 { deleteStop = nil } }),
                                 titleVisibility: .visible, presenting: deleteStop) { index in
                 Button("Delete stop", role: .destructive) { performDelete(index) }
@@ -1317,7 +1319,7 @@ struct TourDetailView: View {
         .sheet(isPresented: $showReport) {
             NavigationStack {
                 ScrollView {
-                    Text((try? String(contentsOf: store.url("processing.txt", in: project), encoding: .utf8)) ?? "No details yet.")
+                    Text((try? String(contentsOf: store.url("processing.txt", in: project), encoding: .utf8)) ?? String(localized: "No details yet."))
                         .font(.footnote.monospaced()).frame(maxWidth: .infinity, alignment: .leading).padding()
                 }
                 .navigationTitle("Processing details").navigationBarTitleDisplayMode(.inline)
@@ -1359,7 +1361,7 @@ struct TourDetailView: View {
     private func requestDelete(_ index: Int) {
         guard nav.tour.stops.indices.contains(index) else { return }
         guard nav.tour.stops.count > 1 else {
-            note = "This is the tour's only stop. To remove it, delete the whole tour from the home screen."
+            note = String(localized: "This is the tour's only stop. To remove it, delete the whole tour from the home screen.")
             return
         }
         deleteStop = index
@@ -1385,7 +1387,7 @@ struct TourDetailView: View {
             updateSummary(after)
             if wasFirstStitched { Task { await TourEditor.refreshThumbnail(folder: folder) } }
         } catch {
-            note = "Couldn't delete the stop: \(error.localizedDescription)"
+            note = String(localized: "Couldn't delete the stop: \(error.localizedDescription)")
         }
     }
 
@@ -1400,7 +1402,7 @@ struct TourDetailView: View {
 
     private func stitch(force: Bool) async {
         building = true
-        step = "Stitching"
+        step = String(localized: "Stitching")
         progress = 0
         let folder = store.folder(for: project)
         let outcome = await TourBuilder.stitchAll(folder: folder, force: force) { f, s in

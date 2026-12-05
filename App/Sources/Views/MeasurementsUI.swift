@@ -64,11 +64,11 @@ final class MeasureSession: ObservableObject {
             pending = SavedMeasurement(a: floor, b: ceiling, kind: .height)
         case .heightFromPlan(let floor, let ceiling):
             pending = SavedMeasurement(a: floor, b: ceiling, kind: .height)
-            pendingSource = "from the room plan"
+            pendingSource = String(localized: "from the room plan")
         case .heightMissing(let noCeiling, let noFloor):
             var lines: [String] = []
-            if noCeiling { lines.append("No ceiling found above this point") }
-            if noFloor { lines.append("No floor found below this point") }
+            if noCeiling { lines.append(String(localized: "No ceiling found above this point")) }
+            if noFloor { lines.append(String(localized: "No floor found below this point")) }
             message = lines.joined(separator: "\n")
         }
     }
@@ -77,11 +77,11 @@ final class MeasureSession: ObservableObject {
     func status(_ units: UnitSystem) -> String {
         if let message { return message }
         if let pending {
-            let name = pending.kind == .height ? "Height: " : "Distance: "
             let source = pendingSource.map { " (" + $0 + ")" } ?? ""
-            return name + units.length(pending.length) + source
+            let value: String = units.length(pending.length) + source
+            return pending.kind == .height ? String(localized: "Height: \(value)") : String(localized: "Distance: \(value)")
         }
-        return heightMode ? "Tap a point to measure floor to ceiling" : "Tap two points on the model"
+        return heightMode ? String(localized: "Tap a point to measure floor to ceiling") : String(localized: "Tap two points on the model")
     }
 
     func savePending() {

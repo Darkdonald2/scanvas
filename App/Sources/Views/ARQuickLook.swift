@@ -57,12 +57,12 @@ enum ARModelFile {
         let target = cacheFolder.appendingPathComponent(id.uuidString + ".usdz")
         if fm.fileExists(atPath: target.path), modified(target) >= newestSource(folder) { return target }
 
-        report(progress, "Reading the scan…", nil)
+        report(progress, String(localized: "Reading the scan…"), nil)
         guard let scene = scene(kind: kind, folder: folder) else {
-            throw ARModelError.message("This scan has no 3D model to show.")
+            throw ARModelError.message(String(localized: "This scan has no 3D model to show."))
         }
         centre(scene)
-        report(progress, "Making the AR model…", 0)
+        report(progress, String(localized: "Making the AR model…"), 0)
         let temp = cacheFolder.appendingPathComponent(id.uuidString + "-new.usdz")
         try? fm.removeItem(at: temp)
         var lastShown = -1
@@ -70,12 +70,12 @@ enum ARModelFile {
             let percent = Int(fraction * 100)
             if percent != lastShown {
                 lastShown = percent
-                report(progress, "Making the AR model…", Double(fraction))
+                report(progress, String(localized: "Making the AR model…"), Double(fraction))
             }
         }
         guard ok, fm.fileExists(atPath: temp.path) else {
             try? fm.removeItem(at: temp)
-            throw ARModelError.message("Couldn't make the AR model (SceneKit could not write the USDZ).")
+            throw ARModelError.message(String(localized: "Couldn't make the AR model (SceneKit could not write the USDZ)."))
         }
         try? fm.removeItem(at: target)
         try fm.moveItem(at: temp, to: target)
@@ -190,7 +190,7 @@ struct ARViewSheet: View {
     let project: ScanProject
     let folder: URL
     @Environment(\.dismiss) private var dismiss
-    @State private var step = "Getting the model ready…"
+    @State private var step = String(localized: "Getting the model ready…")
     @State private var fraction: Double?
     @State private var ready: URL?
     @State private var failure: String?
@@ -221,7 +221,7 @@ struct ARViewSheet: View {
                         .multilineTextAlignment(.center)
                 } else if let ready {
                     Button {
-                        if !ARQuickLookPresenter.present(ready) { failure = "Couldn't open Quick Look." }
+                        if !ARQuickLookPresenter.present(ready) { failure = String(localized: "Couldn't open Quick Look.") }
                     } label: {
                         Label("Open in AR", systemImage: "arkit").frame(maxWidth: .infinity)
                     }

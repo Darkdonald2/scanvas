@@ -58,10 +58,10 @@ enum CaptureWarning: Equatable {
 
     var message: String {
         switch self {
-        case .tooFast: return "Move more slowly"
-        case .tooFar: return "Move closer"
-        case .tooClose: return "Too close"
-        case .tooDark: return "Too dark for good photos"
+        case .tooFast: return String(localized: "Move more slowly")
+        case .tooFar: return String(localized: "Move closer")
+        case .tooClose: return String(localized: "Too close")
+        case .tooDark: return String(localized: "Too dark for good photos")
         }
     }
 
@@ -917,14 +917,14 @@ final class MeshScanner: NSObject, ObservableObject, ARSessionDelegate {
     static func message(for state: ARCamera.TrackingState) -> String? {
         switch state {
         case .normal: return nil
-        case .notAvailable: return "Tracking unavailable"
+        case .notAvailable: return String(localized: "Tracking unavailable")
         case .limited(let reason):
             switch reason {
-            case .excessiveMotion: return "Slow down"
-            case .insufficientFeatures: return "Point at more detail or turn on lights"
-            case .initializing: return "Move your phone slowly to start"
-            case .relocalizing: return "Go back to where you were to resume"
-            @unknown default: return "Tracking limited"
+            case .excessiveMotion: return String(localized: "Slow down")
+            case .insufficientFeatures: return String(localized: "Point at more detail or turn on lights")
+            case .initializing: return String(localized: "Move your phone slowly to start")
+            case .relocalizing: return String(localized: "Go back to where you were to resume")
+            @unknown default: return String(localized: "Tracking limited")
             }
         }
     }

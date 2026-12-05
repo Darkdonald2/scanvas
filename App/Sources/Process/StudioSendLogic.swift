@@ -123,35 +123,38 @@ enum StudioSendStatus: Equatable {
     case stopped(autoRetry: Bool)
     case failed(String)
 
+    /// Plan E4: looked up in Localizable (NSLocalizedString keeps this file plain Foundation for its test, which
+    /// has no strings table and so gets these English texts).
     var text: String {
         switch self {
         case .looking:
-            return "Looking for Scanvas Studio…"
+            return NSLocalizedString("Looking for Scanvas Studio…", comment: "")
         case .offer(let computer):
-            return "Scanvas Studio is open on \(computer)."
+            return String(format: NSLocalizedString("Scanvas Studio is open on %@.", comment: ""), computer)
         case .waiting(let computer):
-            return "Sends to \(computer) when processing has finished…"
+            return String(format: NSLocalizedString("Sends to %@ when processing has finished…", comment: ""), computer)
         case .sending(_, let fraction, let again):
-            let what: String = again ? "Sending to Studio again…" : "Sending to Studio…"
-            return what + " \(StudioSendRules.percent(fraction))%"
+            let percent: Int = StudioSendRules.percent(fraction)
+            if again { return String(format: NSLocalizedString("Sending to Studio again… %lld%%", comment: ""), percent) }
+            return String(format: NSLocalizedString("Sending to Studio… %lld%%", comment: ""), percent)
         case .sent(let computer):
-            return "Sent to \(computer). Scanvas Studio is processing it."
+            return String(format: NSLocalizedString("Sent to %@. Scanvas Studio is processing it.", comment: ""), computer)
         case .notFound(let lastName):
             guard let lastName, !lastName.isEmpty else {
-                return "Studio not found: send it later from the scan's page."
+                return NSLocalizedString("Studio not found: send it later from the scan's page.", comment: "")
             }
-            return "Studio (\(lastName)) not found: send it later from the scan's page."
+            return String(format: NSLocalizedString("Studio (%@) not found: send it later from the scan's page.", comment: ""), lastName)
         case .noCode(let computer):
-            return "Scanvas Studio is open on \(computer), but no pairing code is saved. Send it once from ⋯ › Send to computer."
+            return String(format: NSLocalizedString("Scanvas Studio is open on %@, but no pairing code is saved. Send it once from ⋯ › Send to computer.", comment: ""), computer)
         case .refused(let computer):
-            return "\(computer) refused the pairing code. Send it from ⋯ › Send to computer with the code shown in Studio."
+            return String(format: NSLocalizedString("%@ refused the pairing code. Send it from ⋯ › Send to computer with the code shown in Studio.", comment: ""), computer)
         case .stopped(let autoRetry):
             if autoRetry {
-                return "Sending stopped when Scanvas left the screen. It is sent again when Scanvas is open and finds Studio."
+                return NSLocalizedString("Sending stopped when Scanvas left the screen. It is sent again when Scanvas is open and finds Studio.", comment: "")
             }
-            return "Sending stopped when Scanvas left the screen."
+            return NSLocalizedString("Sending stopped when Scanvas left the screen.", comment: "")
         case .failed(let message):
-            return "Couldn't send to Studio: \(message)"
+            return String(format: NSLocalizedString("Couldn't send to Studio: %@", comment: ""), message)
         }
     }
 

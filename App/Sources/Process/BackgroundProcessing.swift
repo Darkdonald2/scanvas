@@ -101,7 +101,7 @@ final class ProcessingCenter: ObservableObject {
             let report = ProcessingCenter.reporter(id)
             var mesh: MeshData? = box.take()
             if let raw = scanner.raw, let m = mesh {
-                report("Saving raw capture…", 0.005)
+                report(String(localized: "Saving raw capture…"), 0.005)
                 raw.finish(anchors: scanner.anchorTransforms(), poseAnchors: scanner.poseAnchorTransforms(), mesh: m, kind: "space")
             }
             var inputs: SpaceProcessing.Inputs? = SpaceProcessing.inputs(mesh ?? MeshData(), scanner: scanner)
@@ -113,7 +113,7 @@ final class ProcessingCenter: ObservableObject {
             var persist = false
             var note: String?
             if resumable, let given = inputs {
-                report("Saving scan data…", 0.008)
+                report(String(localized: "Saving scan data…"), 0.008)
                 do {
                     state = try SpaceProcessing.saveInputs(given, settings: settings, folder: folder)
                     persist = true
@@ -232,7 +232,7 @@ final class ProcessingCenter: ObservableObject {
         let control = ProcessingControl()
         controls[id] = control
         outcomes[id] = nil
-        activity[id] = Activity(status: "Starting…", progress: 0)
+        activity[id] = Activity(status: String(localized: "Starting…"), progress: 0)
         let grace = BackgroundGrace()
         graces[id] = grace
         grace.begin("Scanvas processing") { control.requestStop() }
@@ -299,8 +299,8 @@ enum Notifier {
 
     static func scanReady(_ name: String) {
         let content = UNMutableNotificationContent()
-        content.title = "\(name) is ready"
-        content.body = "Processing has finished. Open Scanvas to see the scan."
+        content.title = String(localized: "\(name) is ready")
+        content.body = String(localized: "Processing has finished. Open Scanvas to see the scan.")
         content.sound = .default
         let request = UNNotificationRequest(identifier: "scan-ready-" + UUID().uuidString, content: content, trigger: nil)
         UNUserNotificationCenter.current().add(request) { _ in }

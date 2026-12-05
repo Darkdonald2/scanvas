@@ -64,7 +64,7 @@ final class ObjectCaptureModel: ObservableObject {
     @Published var passComplete = false
     @Published var processing = false
     @Published var progress: Double = 0
-    @Published var step = "Building 3D model"
+    @Published var step = String(localized: "Building 3D model")
     @Published var errorMessage: String?
 
     /// Released before the model is built: Apple's capture session holds the camera and a lot of memory, and
@@ -85,7 +85,7 @@ final class ObjectCaptureModel: ObservableObject {
             try FileManager.default.createDirectory(at: images, withIntermediateDirectories: true)
             try FileManager.default.createDirectory(at: checkpoint, withIntermediateDirectories: true)
         } catch {
-            errorMessage = "Couldn't make a folder for the photos: \(error.localizedDescription)"
+            errorMessage = String(localized: "Couldn't make a folder for the photos: \(error.localizedDescription)")
             return
         }
         let session = ObjectCaptureSession()
@@ -102,7 +102,7 @@ final class ObjectCaptureModel: ObservableObject {
         do {
             try session.start(imagesDirectory: images, configuration: config)
         } catch {
-            errorMessage = "The camera couldn't start Object Capture: \(error.localizedDescription)"
+            errorMessage = String(localized: "The camera couldn't start Object Capture: \(error.localizedDescription)")
             return
         }
         // Also read the state directly twice a second, in case an update is ever missed.
@@ -131,13 +131,13 @@ final class ObjectCaptureModel: ObservableObject {
 
     private static func message(_ f: ObjectCaptureSession.Feedback) -> String? {
         switch f {
-        case .objectTooClose: return "Move back a little"
-        case .objectTooFar: return "Move closer to the object"
-        case .movingTooFast: return "Move more slowly"
-        case .environmentLowLight: return "More light would help"
-        case .environmentTooDark: return "Too dark to capture"
-        case .outOfFieldOfView: return "Point the camera at the object"
-        case .overCapturing: return "This side is done, move on"
+        case .objectTooClose: return String(localized: "Move back a little")
+        case .objectTooFar: return String(localized: "Move closer to the object")
+        case .movingTooFast: return String(localized: "Move more slowly")
+        case .environmentLowLight: return String(localized: "More light would help")
+        case .environmentTooDark: return String(localized: "Too dark to capture")
+        case .outOfFieldOfView: return String(localized: "Point the camera at the object")
+        case .overCapturing: return String(localized: "This side is done, move on")
         default: return nil
         }
     }
@@ -165,18 +165,18 @@ final class ObjectCaptureModel: ObservableObject {
         guard count >= 10 else {
             processing = false
             ProcessingMonitor.end()
-            errorMessage = "Only \(count) photos were saved, which isn't enough to build a model. Try again and walk all the way round the object."
+            errorMessage = String(localized: "Only \(count) photos were saved, which isn't enough to build a model. Try again and walk all the way round the object.")
             return nil
         }
         do {
-            step = "Building 3D model from \(count) photos"
+            step = String(localized: "Building 3D model from \(count) photos")
             try await Photogrammetry.reconstruct(
                 images: images,
                 checkpoint: folder.appendingPathComponent(ProjectFile.checkpoint, isDirectory: true),
                 output: folder.appendingPathComponent(ProjectFile.model)) { p in
                     Task { @MainActor in self.progress = p }
                 }
-            step = "Saving"
+            step = String(localized: "Saving")
             ProcessingMonitor.stage("Object Capture: saving")
             let saved = try await Photogrammetry.finishProject(project, store: store)
             ProcessingMonitor.end()
@@ -184,7 +184,7 @@ final class ObjectCaptureModel: ObservableObject {
         } catch {
             ProcessingMonitor.end()
             processing = false
-            errorMessage = "Building the model failed: \(error.localizedDescription)"
+            errorMessage = String(localized: "Building the model failed: \(error.localizedDescription)")
             return nil
         }
     }
@@ -294,12 +294,12 @@ struct ObjectCaptureFlowView: View {
         }
     }
 
-    private func bigButton(_ title: String, _ icon: String, action: @escaping () -> Void) -> some View {
+    private func bigButton(_ title: LocalizedStringKey, _ icon: String, action: @escaping () -> Void) -> some View {
         Button(action: action) { Label(title, systemImage: icon).frame(maxWidth: 220) }
             .buttonStyle(.borderedProminent).controlSize(.large)
     }
 
-    private func hint(_ text: String) -> some View {
+    private func hint(_ text: LocalizedStringKey) -> some View {
         Text(text).font(.footnote).multilineTextAlignment(.center)
             .padding(10).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
             .padding(.horizontal)
@@ -362,19 +362,19 @@ struct PhotosTo3DView: View {
             let images = folder.appendingPathComponent(ProjectFile.images, isDirectory: true)
             try FileManager.default.createDirectory(at: images, withIntermediateDirectories: true)
             for (i, item) in items.enumerated() {
-                status = "Importing photo \(i + 1) of \(items.count)…"
+                status = String(localized: "Importing photo \(i + 1) of \(items.count)…")
                 progress = Double(i) / Double(items.count)
                 guard let data = try await item.loadTransferable(type: Data.self) else { continue }
                 let ext = item.supportedContentTypes.first?.preferredFilenameExtension ?? "jpg"
                 try data.write(to: images.appendingPathComponent(String(format: "IMG_%04d.%@", i, ext)))
             }
-            status = "Building 3D model…"
+            status = String(localized: "Building 3D model…")
             progress = 0
             try await Photogrammetry.reconstruct(images: images, checkpoint: nil,
                                                  output: folder.appendingPathComponent(ProjectFile.model)) { p in
                 Task { @MainActor in progress = p }
             }
-            status = "Finishing…"
+            status = String(localized: "Finishing…")
             let saved = try await Photogrammetry.finishProject(project, store: store)
             onSaved(saved)
             dismiss()

@@ -12,55 +12,55 @@ enum ExportFormat: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .dxfPlan: return "Floor plan · DXF"
-        case .dxf3D: return "3D model · DXF"
-        case .ifc: return "BIM model · IFC"
-        case .pdfPlan: return "Floor plan · PDF"
-        case .pngPlan: return "Floor plan · PNG"
-        case .obj: return "Mesh · OBJ"
-        case .usdz: return "Mesh · USDZ"
-        case .roomPlanUSDZ: return "RoomPlan model · USDZ"
-        case .glb: return "Mesh · GLB (glTF)"
-        case .stl: return "Mesh · STL"
-        case .ply: return "Mesh · PLY"
-        case .pts: return "Point cloud · PTS"
-        case .xyz: return "Point cloud · XYZ"
-        case .e57: return "Point cloud · E57"
-        case .csv: return "Measurements · CSV"
-        case .pipeReport: return "Survey report · PDF"
-        case .pipeDXF: return "Pipe drawing · DXF"
-        case .pipeIFC: return "Pipes · IFC (Revit)"
-        case .pipeCSV: return "Pipe schedule · CSV"
-        case .pipePNG: return "Pipe plan · PNG"
-        case .tourWeb: return "Web tour (zip)"
-        case .inspectionPDF: return "Inspection report (PDF)"
+        case .dxfPlan: return String(localized: "Floor plan · DXF")
+        case .dxf3D: return String(localized: "3D model · DXF")
+        case .ifc: return String(localized: "BIM model · IFC")
+        case .pdfPlan: return String(localized: "Floor plan · PDF")
+        case .pngPlan: return String(localized: "Floor plan · PNG")
+        case .obj: return String(localized: "Mesh · OBJ")
+        case .usdz: return String(localized: "Mesh · USDZ")
+        case .roomPlanUSDZ: return String(localized: "RoomPlan model · USDZ")
+        case .glb: return String(localized: "Mesh · GLB (glTF)")
+        case .stl: return String(localized: "Mesh · STL")
+        case .ply: return String(localized: "Mesh · PLY")
+        case .pts: return String(localized: "Point cloud · PTS")
+        case .xyz: return String(localized: "Point cloud · XYZ")
+        case .e57: return String(localized: "Point cloud · E57")
+        case .csv: return String(localized: "Measurements · CSV")
+        case .pipeReport: return String(localized: "Survey report · PDF")
+        case .pipeDXF: return String(localized: "Pipe drawing · DXF")
+        case .pipeIFC: return String(localized: "Pipes · IFC (Revit)")
+        case .pipeCSV: return String(localized: "Pipe schedule · CSV")
+        case .pipePNG: return String(localized: "Pipe plan · PNG")
+        case .tourWeb: return String(localized: "Web tour (zip)")
+        case .inspectionPDF: return String(localized: "Inspection report (PDF)")
         }
     }
 
     var detail: String {
         switch self {
-        case .dxfPlan: return "AutoCAD, Revit (Import CAD). Walls, doors, windows, furniture, dimensions on layers."
-        case .dxf3D: return "AutoCAD / Revit 3D faces, one layer per part."
-        case .ifc: return "Revit (Open or Link IFC), ArchiCAD, BIM viewers."
-        case .pdfPlan: return "Printable plan with dimensions and area."
-        case .pngPlan: return "Plan image for messages and docs."
-        case .obj: return "Revit 2024+, SketchUp, Blender, 3ds Max, Rhino. Photo-textured scans export as a zip with textures."
-        case .usdz: return "iPhone Quick Look, Reality Composer, AR."
-        case .roomPlanUSDZ: return "Apple's own parametric room model."
-        case .glb: return "Web viewers, Blender, Unity, Unreal."
-        case .stl: return "3D printing, Fusion, Rhino."
-        case .ply: return "CloudCompare, MeshLab, Blender (with colours)."
-        case .pts: return "Autodesk ReCap → RCP for AutoCAD / Revit point clouds."
-        case .xyz: return "Any point-cloud tool."
-        case .e57: return "Autodesk ReCap, CloudCompare and other point-cloud tools (ASTM E57, with colours). Always in metres, whatever the CAD units."
-        case .csv: return "Wall lengths, heights, openings, areas, volume and saved measurements for Excel."
-        case .pipeReport: return "Plan with flow arrows and falls, run and segment tables, invert levels, and photos with the pipes drawn on."
-        case .pipeDXF: return "AutoCAD: one layer per system (P-WP, P-SP…), 2D polylines, 3D polylines at true levels, fittings, labels, invert levels."
-        case .pipeIFC: return "Revit / BIM: each segment as a pipe (IfcFlowSegment) with size, fall and invert levels, grouped by system."
-        case .pipeCSV: return "Every point with X, Y, level, invert, chainage and the fall to the next point."
-        case .pipePNG: return "Plan image for messages."
-        case .tourWeb: return "A web page with every stitched stop, the floor arrows and a map. Unzip it and open index.html in any browser, or put the folder on any website. Nothing is sent anywhere."
-        case .inspectionPDF: return "Every pinned note with its photo, a close-up of the model and its position; overview pictures with numbered pins; saved measurements and quantities."
+        case .dxfPlan: return String(localized: "AutoCAD, Revit (Import CAD). Walls, doors, windows, furniture, dimensions on layers.")
+        case .dxf3D: return String(localized: "AutoCAD / Revit 3D faces, one layer per part.")
+        case .ifc: return String(localized: "Revit (Open or Link IFC), ArchiCAD, BIM viewers.")
+        case .pdfPlan: return String(localized: "Printable plan with dimensions and area.")
+        case .pngPlan: return String(localized: "Plan image for messages and docs.")
+        case .obj: return String(localized: "Revit 2024+, SketchUp, Blender, 3ds Max, Rhino. Photo-textured scans export as a zip with textures.")
+        case .usdz: return String(localized: "iPhone Quick Look, Reality Composer, AR.")
+        case .roomPlanUSDZ: return String(localized: "Apple's own parametric room model.")
+        case .glb: return String(localized: "Web viewers, Blender, Unity, Unreal.")
+        case .stl: return String(localized: "3D printing, Fusion, Rhino.")
+        case .ply: return String(localized: "CloudCompare, MeshLab, Blender (with colours).")
+        case .pts: return String(localized: "Autodesk ReCap → RCP for AutoCAD / Revit point clouds.")
+        case .xyz: return String(localized: "Any point-cloud tool.")
+        case .e57: return String(localized: "Autodesk ReCap, CloudCompare and other point-cloud tools (ASTM E57, with colours). Always in metres, whatever the CAD units.")
+        case .csv: return String(localized: "Wall lengths, heights, openings, areas, volume and saved measurements for Excel.")
+        case .pipeReport: return String(localized: "Plan with flow arrows and falls, run and segment tables, invert levels, and photos with the pipes drawn on.")
+        case .pipeDXF: return String(localized: "AutoCAD: one layer per system (P-WP, P-SP…), 2D polylines, 3D polylines at true levels, fittings, labels, invert levels.")
+        case .pipeIFC: return String(localized: "Revit / BIM: each segment as a pipe (IfcFlowSegment) with size, fall and invert levels, grouped by system.")
+        case .pipeCSV: return String(localized: "Every point with X, Y, level, invert, chainage and the fall to the next point.")
+        case .pipePNG: return String(localized: "Plan image for messages.")
+        case .tourWeb: return String(localized: "A web page with every stitched stop, the floor arrows and a map. Unzip it and open index.html in any browser, or put the folder on any website. Nothing is sent anywhere.")
+        case .inspectionPDF: return String(localized: "Every pinned note with its photo, a close-up of the model and its position; overview pictures with numbered pins; saved measurements and quantities.")
         }
     }
 
@@ -151,7 +151,7 @@ enum Exporter {
         if formats.contains(.inspectionPDF) && InspectionReport.supports(project.kind) {
             let url = outDir.appendingPathComponent(safeName + ExportFormat.inspectionPDF.suffix + ".pdf")
             try? fm.removeItem(at: url)
-            progress("Writing \(ExportFormat.inspectionPDF.title)…")
+            progress(String(localized: "Writing \(ExportFormat.inspectionPDF.title)…"))
             try InspectionReport.write(project: project, folder: folder, units: options.displayUnits, to: url,
                                        progress: progress)
             reportURLs.append(url)
@@ -187,12 +187,12 @@ enum Exporter {
             if let plan, project.kind == .room {
                 roomQuantities = RoomQuantities.compute(plan)
             } else if project.kind == .space {
-                progress("Working out quantities…")
+                progress(String(localized: "Working out quantities…"))
                 spaceQuantities = SpaceQuantities.compute(positions: mesh.positions, indices: mesh.indices)
             }
         }
         if project.kind != .room && options.simplify > 0 {
-            progress("Simplifying mesh…")
+            progress(String(localized: "Simplifying mesh…"))
             mesh = mesh.simplified(cell: options.simplify)
         }
         if options.colorByClass { mesh = mesh.colouredByClass() }
@@ -213,7 +213,7 @@ enum Exporter {
 
         var section: [(SIMD2<Float>, SIMD2<Float>)] = []
         if project.kind == .space && (rest.contains(.dxfPlan) || rest.contains(.pdfPlan) || rest.contains(.pngPlan)) {
-            progress("Cutting plan section…")
+            progress(String(localized: "Cutting plan section…"))
             section = mesh.section(atHeight: options.sectionHeight, floor: floor)
         }
 
@@ -221,7 +221,7 @@ enum Exporter {
         for format in ExportFormat.allCases where rest.contains(format) {
             let url = outDir.appendingPathComponent(safeName + format.suffix + "." + format.fileExtension)
             try? fm.removeItem(at: url)
-            progress("Writing \(format.title)…")
+            progress(String(localized: "Writing \(format.title)…"))
             switch format {
             case .dxfPlan:
                 if let plan, project.kind == .room {
@@ -245,7 +245,7 @@ enum Exporter {
                 if format == .pdfPlan { try PlanImageExport.pdf(drawing, to: url) } else { try PlanImageExport.png(drawing, to: url) }
             case .obj:
                 if let textured, !textured.pages.isEmpty {
-                    progress("Writing textured OBJ…")
+                    progress(String(localized: "Writing textured OBJ…"))
                     let dir = outDir.appendingPathComponent(safeName + "-obj", isDirectory: true)
                     try? fm.removeItem(at: dir)
                     try MeshFormats.texturedOBJ(textured, textures: folder, name: safeName, in: dir)

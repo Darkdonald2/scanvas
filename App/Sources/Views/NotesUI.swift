@@ -99,7 +99,7 @@ final class NoteSession: ObservableObject {
                 try data.write(to: url, options: .atomic)
                 n.photo = name
             } catch {
-                errorMessage = "The photo could not be saved: " + error.localizedDescription
+                errorMessage = String(localized: "The photo could not be saved: \(error.localizedDescription)")
             }
         case .remove:
             if let old = photoURL(n) { try? FileManager.default.removeItem(at: old) }
@@ -134,7 +134,7 @@ final class NoteSession: ObservableObject {
         do {
             try PinnedNoteFile.save(notes, to: folder.appendingPathComponent(ProjectFile.pinnedNotes))
         } catch {
-            errorMessage = "The notes could not be saved: " + error.localizedDescription
+            errorMessage = String(localized: "The notes could not be saved: \(error.localizedDescription)")
         }
     }
 }
@@ -229,7 +229,7 @@ struct SeverityTag: View {
     let severity: NoteSeverity
 
     var body: some View {
-        Text(severity.title)
+        Text(LocalizedStringKey(severity.title))
             .font(.caption2.weight(.bold))
             .padding(.horizontal, 7).padding(.vertical, 3)
             .background(severityColour(severity), in: Capsule())
@@ -287,7 +287,7 @@ struct NoteEditorSheet: View {
                 }
                 Section("Severity") {
                     Picker("Severity", selection: $severity) {
-                        ForEach(NoteSeverity.allCases, id: \.self) { Text($0.title).tag($0) }
+                        ForEach(NoteSeverity.allCases, id: \.self) { Text(LocalizedStringKey($0.title)).tag($0) }
                     }
                     .pickerStyle(.segmented)
                 }
@@ -391,7 +391,7 @@ struct NoteEditorSheet: View {
             loadingPhoto = false
             pickerItem = nil
             guard let small else {
-                session.errorMessage = "That photo could not be read."
+                session.errorMessage = String(localized: "That photo could not be read.")
                 return
             }
             preview = small
@@ -519,7 +519,7 @@ struct NotesListSheet: View {
     private func makeReport() {
         guard let folder = session.folder, !reportWorking else { return }
         reportWorking = true
-        reportStatus = "Preparing…"
+        reportStatus = String(localized: "Preparing…")
         var options = ExportOptions()
         options.displayUnits = units
         let project = self.project

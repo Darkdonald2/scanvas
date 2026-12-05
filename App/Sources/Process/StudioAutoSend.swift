@@ -298,7 +298,7 @@ final class StudioAutoSend: ObservableObject {
                 if Date().timeIntervalSince(since) > Self.readyTimeout {
                     queue.remove(at: index)
                     queuedAt[id] = nil
-                    setStatus(id, .failed("the scan wasn't saved on the phone, so there is nothing to send yet."))
+                    setStatus(id, .failed(String(localized: "the scan wasn't saved on the phone, so there is nothing to send yet.")))
                     continue
                 }
                 index += 1
@@ -398,7 +398,7 @@ final class StudioAutoSend: ObservableObject {
                 if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
                     outcome = .stopped(autoRetry: pendingNow)
                 } else {
-                    outcome = .failed("couldn't reach \(computer.name) (\(error.localizedDescription)). Keep Scanvas Studio open on the same Wi-Fi.")
+                    outcome = .failed(String(localized: "couldn't reach \(computer.name) (\(error.localizedDescription)). Keep Scanvas Studio open on the same Wi-Fi."))
                 }
             }
             self?.ended(id, outcome, refusedCode: refused ? code : nil)

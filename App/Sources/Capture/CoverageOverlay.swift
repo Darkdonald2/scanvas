@@ -343,7 +343,7 @@ struct CoverageLegend: View {
         .accessibilityElement(children: .combine)
     }
 
-    private func row<S: View>(_ swatch: S, _ text: String) -> some View {
+    private func row<S: View>(_ swatch: S, _ text: LocalizedStringKey) -> some View {
         HStack(spacing: 6) {
             swatch.frame(width: 11, height: 11)
             Text(text)

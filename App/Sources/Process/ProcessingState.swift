@@ -208,11 +208,11 @@ enum ProcessingPlan: Equatable {
 }
 
 enum ProcessingResume {
-    static let versionMessage = "This scan was left unfinished by a different version of Scanvas, so its processing cannot be continued."
-    static let damagedMessage = "The processing record for this scan is damaged, so its processing cannot be continued."
-    static let stageMessage = "The processing record for this scan names a step this version of Scanvas does not know, so it cannot be continued."
-    static let inputsMessage = "The scan data saved for processing is missing, so its processing cannot be continued."
-    static let photosMessage = "The photos taken during this scan are missing, so its processing cannot be continued."
+    static let versionMessage = NSLocalizedString("This scan was left unfinished by a different version of Scanvas, so its processing cannot be continued.", comment: "")
+    static let damagedMessage = NSLocalizedString("The processing record for this scan is damaged, so its processing cannot be continued.", comment: "")
+    static let stageMessage = NSLocalizedString("The processing record for this scan names a step this version of Scanvas does not know, so it cannot be continued.", comment: "")
+    static let inputsMessage = NSLocalizedString("The scan data saved for processing is missing, so its processing cannot be continued.", comment: "")
+    static let photosMessage = NSLocalizedString("The photos taken during this scan are missing, so its processing cannot be continued.", comment: "")
 
     /// Reads processing.json. Unknown or mismatched versions and damaged files give a message, never a crash.
     static func decode(_ data: Data) -> (state: ProcessingState?, message: String?) {

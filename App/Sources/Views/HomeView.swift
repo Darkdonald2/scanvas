@@ -142,14 +142,14 @@ struct HomeView: View {
     private var folderRow: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                FolderChip(title: "All", symbol: nil, selected: folderFilter == .all) { folderFilter = .all }
+                FolderChip(title: String(localized: "All"), symbol: nil, selected: folderFilter == .all) { folderFilter = .all }
                 ForEach(store.folders, id: \.self) { name in
                     FolderChip(title: name, symbol: "folder", selected: folderFilter == .named(name)) { folderFilter = .named(name) }
                         .contextMenu {
                             Button { folderRename = name; renamingFolder = name; askFolderRename = true } label: { Label("Rename folder…", systemImage: "pencil") }
                         }
                 }
-                FolderChip(title: "No folder", symbol: nil, selected: folderFilter == .unfiled) { folderFilter = .unfiled }
+                FolderChip(title: String(localized: "No folder"), symbol: nil, selected: folderFilter == .unfiled) { folderFilter = .unfiled }
             }
         }
     }
@@ -241,7 +241,7 @@ private struct FolderChip: View {
 }
 
 private struct ModeTile: View {
-    var title: String, subtitle: String, icon: String, color: Color
+    var title: LocalizedStringKey, subtitle: LocalizedStringKey, icon: String, color: Color
     var wide = false
     /// Plan H2: why this device can't run the mode (the tile is dimmed and shows it), or nil.
     var unavailable: String? = nil

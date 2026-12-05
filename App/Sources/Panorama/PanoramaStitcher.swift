@@ -79,9 +79,9 @@ enum PanoramaError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .noShots: return "There are no photos to stitch."
-        case .unreadable(let name): return "The photo \(name) couldn't be read."
-        case .writeFailed: return "The panorama couldn't be saved."
+        case .noShots: return NSLocalizedString("There are no photos to stitch.", comment: "")
+        case .unreadable(let name): return String(format: NSLocalizedString("The photo %@ couldn't be read.", comment: ""), name)
+        case .writeFailed: return NSLocalizedString("The panorama couldn't be saved.", comment: "")
         }
     }
 }
@@ -183,7 +183,7 @@ struct PanoramaStitcher {
         let pxPerRadian = Double(W) / (2 * .pi)
         var sources: [Source] = []
         for (i, shot) in shots.enumerated() {
-            progress(0.25 * Double(i) / Double(shots.count), "Loading photo \(i + 1) of \(shots.count)")
+            progress(0.25 * Double(i) / Double(shots.count), String(format: NSLocalizedString("Loading photo %lld of %lld", comment: ""), i + 1, shots.count))
             let scale = min(1.0, pxPerRadian * 1.15 / shot.fx)
             let maxPixel = Int((Double(max(shot.width, shot.height)) * scale).rounded())
             let source = try Source(url: folder.appendingPathComponent(shot.file), shot: shot, maxPixel: maxPixel)
@@ -215,7 +215,7 @@ struct PanoramaStitcher {
 
         // 3. Brightness.
         if options.gainCompensation && sources.count > 1 {
-            progress(0.62, "Matching brightness")
+            progress(0.62, NSLocalizedString("Matching brightness", comment: ""))
             // With fused photos, highlights (compressed differently from photo to photo near windows) are left out.
             let gains = gainCompensation(sources, brightLimit: anyFused ? Double(toneKneeByte) : 256)
             for (s, g) in zip(sources, gains) { s.gain = g }
@@ -223,26 +223,26 @@ struct PanoramaStitcher {
         }
 
         // 4 and 5. Paint, then fill.
-        progress(0.65, "Painting the panorama")
+        progress(0.65, NSLocalizedString("Painting the panorama", comment: ""))
         let forward = sources[0].rotation * SIMD3<Double>(0, 0, -1)
         let yaw0 = options.centreYaw ?? atan2(forward.x, -forward.z)   // by default the first photo is the middle
         let pixels = UnsafeMutablePointer<UInt8>.allocate(capacity: W * H * 4)
         defer { pixels.deallocate() }
         let covered = composite(sources, into: pixels, width: W, height: H, yaw0: yaw0, power: options.blendPower,
-                                progress: { f in progress(0.65 + 0.3 * f, "Painting the panorama") })
+                                progress: { f in progress(0.65 + 0.3 * f, NSLocalizedString("Painting the panorama", comment: "")) })
         report.uncoveredFraction = 1 - Double(covered) / Double(W * H)
         if covered < W * H {
-            progress(0.96, "Filling gaps")
+            progress(0.96, NSLocalizedString("Filling gaps", comment: ""))
             fillGaps(pixels, width: W, height: H)
         }
         if options.floorPatch != .off {
-            progress(0.97, "Covering the floor")
+            progress(0.97, NSLocalizedString("Covering the floor", comment: ""))
             applyFloorPatch(pixels, width: W, height: H, mode: options.floorPatch, label: options.floorLabel)
             report.floorPatch = options.floorPatch
         }
         guard let image = makeImage(pixels, width: W, height: H) else { throw PanoramaError.writeFailed }
         report.seconds = Date().timeIntervalSince(start)
-        progress(1, "Done")
+        progress(1, NSLocalizedString("Done", comment: ""))
         return Output(image: image, rotations: sources.map(\.rotation), report: report)
     }
 
@@ -343,7 +343,7 @@ struct PanoramaStitcher {
     }
 
     private static func refine(_ sources: [Source], report: inout Report, progress: Progress) {
-        progress(0, "Lining photos up")
+        progress(0, NSLocalizedString("Lining photos up", comment: ""))
         let startRotations = sources.map(\.rotation)
         for s in sources { s.makeGrey(focal: patchFocal) }
         // Candidate pairs: photos whose centres are close enough that they may overlap.
@@ -360,7 +360,7 @@ struct PanoramaStitcher {
         var first: [Measurement] = []
         var last: [Measurement] = []
         for round in 0...rounds {
-            progress(Double(round) / Double(rounds + 1), "Lining photos up (round \(round + 1) of \(rounds + 1))")
+            progress(Double(round) / Double(rounds + 1), String(format: NSLocalizedString("Lining photos up (round %lld of %lld)", comment: ""), round + 1, rounds + 1))
             // The first round searches up to about ±4°; after that what's left is small.
             let found = measure(sources, pairs: pairs, reach: round == 0 ? 12 : 4)
             if round == 0 {

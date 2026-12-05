@@ -39,5 +39,7 @@ struct FloorPlanView: View {
         }
         .clipped()
         .background(Color(white: 0.07))
+        // Plan E4: the drawn plan is never mirrored in a right-to-left language.
+        .environment(\.layoutDirection, .leftToRight)
     }
 }
